@@ -27,6 +27,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 # ── Module imports ─────────────────────────────────────────────────────────
+from modules.dataset_adapter.s3_artifacts import load_project_env
+load_project_env()
+
 from modules.dataset_adapter.reader import PhishpediaDatasetReader
 from modules.url_analyzer.domain.extractor import StandardURLFeatureExtractor
 from modules.url_analyzer.models.ml_models import SklearnURLClassifier
@@ -44,6 +47,49 @@ NEO4J_URI      = os.getenv("NEO4J_URI",      "bolt://localhost:7687")
 NEO4J_USER     = os.getenv("NEO4J_USERNAME") or os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "cyraxi_dev")
 OUTPUTS_DIR    = Path("outputs")
+
+# Google Drive dataset source
+GDRIVE_FILE_ID = os.getenv("GDRIVE_DATASET_FILE_ID", "1ZrpEFKKjqUmbu5IQAZwQOzEjKfxRpS4p")
+
+
+def _ensure_dataset(archive_path: str) -> None:
+    """
+    If the dataset archive is missing, automatically download it from Google Drive.
+    Uses the file ID in GDRIVE_DATASET_FILE_ID (env) or the project default.
+    """
+    if os.path.exists(archive_path):
+        return
+
+    print(f"\n  [dataset] Archive not found: {archive_path}")
+    print(f"  [dataset] Downloading from Google Drive (file_id={GDRIVE_FILE_ID}) ...")
+    print()
+
+    # Reuse the download script logic directly
+    import urllib.request
+    import urllib.error
+
+    Path(archive_path).parent.mkdir(parents=True, exist_ok=True)
+    url = f"https://drive.google.com/uc?export=download&id={GDRIVE_FILE_ID}&confirm=t"
+
+    def _progress(block_num, block_size, total_size):
+        downloaded = min(block_num * block_size, total_size) if total_size > 0 else block_num * block_size
+        mb = downloaded / 1_048_576
+        if total_size > 0:
+            pct = downloaded / total_size * 100
+            print(f"\r  Downloading ... {pct:.1f}%  ({mb:.1f} MB)", end="", flush=True)
+        else:
+            print(f"\r  Downloading ... {mb:.1f} MB", end="", flush=True)
+
+    try:
+        urllib.request.urlretrieve(url, archive_path, reporthook=_progress)
+        print()
+        size_mb = os.path.getsize(archive_path) / 1_048_576
+        print(f"  [dataset] Downloaded: {archive_path} ({size_mb:.1f} MB)\n")
+    except urllib.error.URLError as exc:
+        print(f"\n  [dataset] ERROR: Download failed: {exc}")
+        print("  Manually download the dataset and place it at:", archive_path)
+        print("  Or run:  python scripts/download_dataset.py")
+        sys.exit(1)
 
 
 def _now_iso() -> str:
@@ -146,7 +192,16 @@ def run_pipeline(
             sys.exit(1)
 
     # ── 3. Stream + process ────────────────────────────────────────────────
-    reader = PhishpediaDatasetReader(archive_path=archive_path)
+    # Use Google Drive streaming reader if the local archive is absent.
+    # Set PHISHPEDIA_ARCHIVE_PATH in .env to prefer a local file.
+    if os.path.exists(archive_path):
+        from modules.dataset_adapter.reader import PhishpediaDatasetReader
+        reader = PhishpediaDatasetReader(archive_path=archive_path)
+        print(f"  [dataset] Using local archive: {archive_path}\n")
+    else:
+        from modules.dataset_adapter.gdrive_reader import GDriveDatasetReader
+        print(f"  [dataset] Local archive not found — streaming from Google Drive ...\n")
+        reader = GDriveDatasetReader(verbose=True)
 
     total_processed = 0
     total_phishing  = 0

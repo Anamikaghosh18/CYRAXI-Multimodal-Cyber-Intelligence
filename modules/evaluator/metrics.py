@@ -426,6 +426,7 @@ def compute_graph_metrics(reports: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
             "average_related_matches": 0.0,
             "reports_with_graph_matches_rate": 0.0,
             "community_clustering_rate": 0.0,
+            "temporal_analysis_rate": 0.0,
             "temporal_burst_rate": 0.0,
         }
 
@@ -433,7 +434,8 @@ def compute_graph_metrics(reports: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     related_counts = []
     has_matches = 0
     has_community = 0
-    has_temporal = 0
+    has_temporal_analysis = 0
+    has_temporal_burst = 0
 
     for rep in reports:
         related = rep.get("related_observations") or []
@@ -445,8 +447,11 @@ def compute_graph_metrics(reports: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         gi = rep.get("graph_intelligence") or {}
         if (gi.get("community") or {}).get("cluster_id"):
             has_community += 1
-        if (gi.get("temporal_analysis") or {}).get("time_bucket"):
-            has_temporal += 1
+        temporal = gi.get("temporal_analysis") or {}
+        if temporal.get("time_bucket"):
+            has_temporal_analysis += 1
+        if temporal.get("is_burst") is True:
+            has_temporal_burst += 1
 
     total_matches = sum(related_counts)
     return {
@@ -455,7 +460,8 @@ def compute_graph_metrics(reports: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "average_related_matches": round(_safe_div(total_matches, total), 2),
         "reports_with_graph_matches_rate": round(_safe_div(has_matches, total), 4),
         "community_clustering_rate": round(_safe_div(has_community, total), 4),
-        "temporal_burst_rate": round(_safe_div(has_temporal, total), 4),
+        "temporal_analysis_rate": round(_safe_div(has_temporal_analysis, total), 4),
+        "temporal_burst_rate": round(_safe_div(has_temporal_burst, total), 4),
     }
 
 

@@ -128,7 +128,6 @@ def analyze_html(observation_id, run_id, html_text, page_url=""):
             "nlp_signals": {
                 "urgency_cues": urgency_words,
                 "credential_harvesting_intent_score": confidence,
-                "brand_mentions": [],
             },
         },
         "warnings": warnings,

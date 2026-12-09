@@ -5,6 +5,7 @@ import { Dashboard } from './pages/Dashboard.jsx';
 import { NewInvestigation } from './pages/NewInvestigation.jsx';
 import { InvestigationReport } from './pages/InvestigationReport.jsx';
 import { InvestigationHistory } from './pages/InvestigationHistory.jsx';
+import { PerformanceMetrics } from './pages/PerformanceMetrics.jsx';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,6 +26,7 @@ function App() {
             <Route path="/investigate" element={<NewInvestigation />} />
             <Route path="/report/:id" element={<InvestigationReport />} />
             <Route path="/history" element={<InvestigationHistory />} />
+            <Route path="/metrics" element={<PerformanceMetrics />} />
           </Routes>
         </Layout>
       </BrowserRouter>

@@ -1,10 +1,15 @@
 import axios from 'axios';
 
-const investigationClient = axios.create({ baseURL: '/api/v1/investigation', timeout: 30000 });
-const graphClient = axios.create({ baseURL: 'http://localhost:8001/api/v1/graph', timeout: 15000 });
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? '' : 'http://localhost:8002');
+const graphApiBaseUrl = import.meta.env.VITE_GRAPH_API_URL || 'http://localhost:8001';
+const investigationClient = axios.create({
+  baseURL: `${apiBaseUrl}/api/v1/investigation`,
+  timeout: 30000,
+});
+const graphClient = axios.create({ baseURL: `${graphApiBaseUrl}/api/v1/graph`, timeout: 15000 });
 
 export const investigationApi = {
-  health: () => axios.get('/health'),
+  health: () => axios.get(`${apiBaseUrl}/health`),
   analyze: (inputValue, inputType = 'observation_id', limitRelated = 10) =>
     investigationClient.post('/analyze', null, {
       params: { input_value: inputValue, input_type: inputType, limit_related: limitRelated },

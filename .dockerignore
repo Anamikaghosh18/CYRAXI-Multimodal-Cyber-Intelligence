@@ -1,0 +1,42 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Data — streamed from Google Drive at runtime, not baked into image
+data/
+outputs/
+
+# Frontend build artifacts (built inside its own container)
+frontend/node_modules/
+frontend/dist/
+
+# Git
+.git/
+.gitignore
+
+# IDE / OS
+.vscode/
+.idea/
+*.DS_Store
+*.swp
+
+# Test artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+
+# Docs / images (not needed at runtime)
+docs/images/
+
+# Local env file (secrets never go into image)
+.env
+

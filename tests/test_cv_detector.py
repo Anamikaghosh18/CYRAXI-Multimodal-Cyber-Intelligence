@@ -40,8 +40,9 @@ class TestCVDetector(unittest.TestCase):
         self.assertEqual(candidate["crop"]["width"], 36)
         self.assertEqual(candidate["crop"]["height"], 28)
         self.assertIsNone(candidate["detector_confidence"])
-        self.assertEqual(candidate["brand_matches"], [])
-        self.assertFalse(candidate["brand_identified"])
+        self.assertNotIn("brand_matches", candidate)
+        self.assertNotIn("brand_identified", candidate)
+        self.assertNotIn("visual_identity_verdict", result["result"])
         self.assertFalse(result["result"]["brand_match_performed"])
         self.assertIn("W_CV_BRAND_MATCH_UNAVAILABLE", self.warning_codes(result))
 

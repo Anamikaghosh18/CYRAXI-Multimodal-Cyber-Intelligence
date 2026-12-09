@@ -58,7 +58,7 @@ def create_app() -> FastAPI:
         )
         persistence = InvestigationPersistence(
             neo4j_driver=neo4j_driver,
-            output_dir="output/investigations",
+            output_dir="outputs/investigations",
         )
         _state["service"] = service
         _state["persistence"] = persistence
@@ -210,7 +210,7 @@ def create_app() -> FastAPI:
         import json
         from modules.evaluator.metrics import aggregate_investigation_metrics
 
-        output_dir = Path("output/investigations")
+        output_dir = Path("outputs/investigations")
         if not output_dir.exists():
             return aggregate_investigation_metrics([])
 
@@ -233,7 +233,7 @@ def create_app() -> FastAPI:
         from pathlib import Path
         import json
 
-        report_path = Path("output/investigations") / f"{investigation_id}.json"
+        report_path = Path("outputs/investigations") / f"{investigation_id}.json"
 
         if not report_path.exists():
             raise HTTPException(
@@ -251,6 +251,7 @@ def create_app() -> FastAPI:
                 service = _get_service()
                 if service and getattr(service, "neo4j_driver", None):
                     updated = False
+                    related = report.get("related_observations") or []
                     if not report.get("related_observations"):
                         related = service._retrieve_related_observations(obs_id)
                         if related:
@@ -259,13 +260,13 @@ def create_app() -> FastAPI:
 
                     gi = report.get("graph_intelligence") or {}
                     if not gi.get("community") or not gi["community"].get("cluster_id"):
-                        comm = service._retrieve_community_info(obs_id)
+                        comm = service._retrieve_community_info(obs_id, related)
                         if comm:
                             gi["community"] = comm
                             updated = True
 
                     if not gi.get("entity_ranking") or not gi["entity_ranking"].get("observation_rank"):
-                        ranking = service._retrieve_entity_ranking(obs_id)
+                        ranking = service._retrieve_entity_ranking(obs_id, related)
                         if ranking:
                             gi["entity_ranking"] = ranking
                             updated = True
@@ -297,7 +298,7 @@ def create_app() -> FastAPI:
         from pathlib import Path
         import json
 
-        output_dir = Path("output/investigations")
+        output_dir = Path("outputs/investigations")
         if not output_dir.exists():
             return {"investigations": []}
 

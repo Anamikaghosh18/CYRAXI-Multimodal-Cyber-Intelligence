@@ -4,6 +4,20 @@ CYRAXI is a multimodal AI platform for phishing detection and digital forensics.
 
 ---
 
+## Dataset
+
+The Phishpedia dataset is hosted on Google Drive. Download it before running the pipeline:
+
+```
+python scripts/download_dataset.py
+```
+
+The archive is saved to `data/phish_sample_30k.zip` by default. The pipeline also auto-downloads it on first run if the file is missing.
+
+To use a custom path, set `PHISHPEDIA_ARCHIVE_PATH` in your `.env` file.
+
+---
+
 ## Modules
 
 | Module | Description |
@@ -21,6 +35,7 @@ CYRAXI is a multimodal AI platform for phishing detection and digital forensics.
 
 ## Documentation
 
+- [Product Requirements Document](docs/PRD.md) — shared research goals, system requirements, data contracts, evaluation protocol, and implementation phases
 - [Project Overview](docs/CYRAXI_PROJECT_OVERVIEW.md) — architecture, module pipeline, benchmark results, graph schema, and API reference
 - [Metrics Report](docs/evaluation/CYRAXI_MULTIMODAL_METRICS_REPORT.md) — cross-validation benchmarks and evaluation figures
 

@@ -7,7 +7,6 @@ max_candidates_per_observation: 100
 use_domain_index: true
 use_ip_index: true
 use_brand_index: true
-use_url_similarity: false  # More expensive, disabled by default
 
 # Brand-based candidate limit to avoid popular brands overwhelming results
 brand_candidate_limit: 50

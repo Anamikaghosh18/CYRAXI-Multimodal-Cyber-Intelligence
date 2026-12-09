@@ -118,10 +118,13 @@ class SimilarityScorer:
 
         for feature_name, feature_value in features.items():
             weight = self.feature_weights.get(feature_name, 0.0)
+            if weight > 0:
+                # An extracted zero is negative evidence; only absent features
+                # are excluded from the normalization denominator.
+                total_weight += weight
             if weight > 0 and feature_value > 0:
                 contribution = weight * feature_value
                 weighted_sum += contribution
-                total_weight += weight
                 contributing_features.append({
                     "feature": feature_name,
                     "value": feature_value,

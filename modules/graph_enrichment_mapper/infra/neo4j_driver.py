@@ -18,6 +18,8 @@ Install driver:
 
 import logging
 import os
+from contextlib import contextmanager
+from threading import local
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class Neo4jDriver:
         )
         self._password = password or os.getenv("NEO4J_PASSWORD", "cyraxi_dev")
         self._driver = None
+        self._write_state = local()
 
         env = os.getenv("CYRAXI_ENV", "development").lower()
         if env != "development" and self._password == "cyraxi_dev":
@@ -107,8 +110,36 @@ class Neo4jDriver:
         """Execute a write Cypher statement (MERGE / CREATE / SET)."""
         if self._driver is None:
             raise GraphConnectionError("Neo4j driver is not initialised.")
+        transaction = getattr(self._write_state, "transaction", None)
+        if transaction is not None:
+            transaction.run(cypher, params or {})
+            return
         with self._driver.session() as session:
             session.run(cypher, params or {})
+
+    @contextmanager
+    def write_transaction(self):
+        """Reuse one session and transaction for a related group of writes."""
+        if self._driver is None:
+            raise GraphConnectionError("Neo4j driver is not initialised.")
+
+        active_transaction = getattr(self._write_state, "transaction", None)
+        if active_transaction is not None:
+            yield
+            return
+
+        with self._driver.session() as session:
+            transaction = session.begin_transaction()
+            self._write_state.transaction = transaction
+            try:
+                yield
+            except BaseException:
+                transaction.rollback()
+                raise
+            else:
+                transaction.commit()
+            finally:
+                self._write_state.transaction = None
 
     def apply_schema_constraints(self) -> None:
         """

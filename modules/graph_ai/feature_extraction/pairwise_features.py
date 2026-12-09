@@ -3,9 +3,46 @@ Pairwise Feature Extraction
 Extracts similarity features between observation pairs from multiple modalities.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 from urllib.parse import urlparse
 import difflib
+import io
+
+
+def compute_perceptual_hash(image_bytes: bytes) -> Optional[str]:
+    """Return a 64-bit DCT perceptual hash, or None for unreadable images."""
+    if not image_bytes:
+        return None
+
+    import numpy as np
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            pixels = np.asarray(
+                image.convert("L").resize((32, 32), Image.Resampling.LANCZOS),
+                dtype=np.float64,
+            )
+    except (
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        OSError,
+        ValueError,
+    ):
+        return None
+
+    positions = np.arange(32, dtype=np.float64)
+    frequencies = np.arange(32, dtype=np.float64)[:, None]
+    transform = np.cos(np.pi * frequencies * (positions + 0.5) / 32)
+    transform *= np.sqrt(2.0 / 32)
+    transform[0] /= np.sqrt(2.0)
+    low_frequencies = (transform @ pixels @ transform.T)[:8, :8]
+    median = np.median(low_frequencies.flatten()[1:])
+
+    hash_value = 0
+    for bit in (low_frequencies > median).flatten():
+        hash_value = (hash_value << 1) | int(bit)
+    return f"{hash_value:016x}"
 
 
 class PairwiseFeatureExtractor:
@@ -21,7 +58,17 @@ class PairwiseFeatureExtractor:
 
     def cache_observation(self, obs_id: str, obs_data: Dict) -> None:
         """Cache observation data for feature extraction."""
-        self.observation_cache[obs_id] = obs_data
+        cached_data = dict(obs_data)
+        url = cached_data.get("url", "")
+        parsed_url = urlparse(url) if url else None
+        cached_data["_parsed_url"] = parsed_url
+        cached_data["_url_path_tokens"] = (
+            set(parsed_url.path.split("/")) if parsed_url and parsed_url.path else set()
+        )
+
+        ocr_text = cached_data.pop("ocr_text", "")
+        cached_data["_ocr_words"] = set(ocr_text.lower().split()) if ocr_text else set()
+        self.observation_cache[obs_id] = cached_data
 
     def extract_features(
         self,
@@ -82,25 +129,30 @@ class PairwiseFeatureExtractor:
         if domain1 and domain2:
             features["url_domain_match"] = 1.0 if domain1 == domain2 else 0.0
 
-        # Subdomain relationship
+        # Compare canonical registered domains, falling back to exact hosts.
         if domain1 and domain2:
-            parts1 = domain1.split(".")
-            parts2 = domain2.split(".")
-            if len(parts1) >= 2 and len(parts2) >= 2:
-                # Check if one is subdomain of the other
-                reg_domain1 = ".".join(parts1[-2:])
-                reg_domain2 = ".".join(parts2[-2:])
+            reg_domain1 = (obs1.get("domain") or obs1.get("host", "")).lower().rstrip(".")
+            reg_domain2 = (obs2.get("domain") or obs2.get("host", "")).lower().rstrip(".")
+            if "." in reg_domain1 and "." in reg_domain2:
                 features["url_registered_domain_match"] = 1.0 if reg_domain1 == reg_domain2 else 0.0
 
         # Token similarity (Jaccard on path segments)
-        parsed1 = urlparse(url1)
-        parsed2 = urlparse(url2)
+        parsed1 = obs1.get("_parsed_url")
+        parsed2 = obs2.get("_parsed_url")
+        if parsed1 is None:
+            parsed1 = urlparse(url1)
+        if parsed2 is None:
+            parsed2 = urlparse(url2)
         path1 = parsed1.path or ""
         path2 = parsed2.path or ""
 
         if path1 and path2:
-            tokens1 = set(path1.split("/"))
-            tokens2 = set(path2.split("/"))
+            tokens1 = obs1.get("_url_path_tokens")
+            tokens2 = obs2.get("_url_path_tokens")
+            if tokens1 is None:
+                tokens1 = set(path1.split("/"))
+            if tokens2 is None:
+                tokens2 = set(path2.split("/"))
             if tokens1 and tokens2:
                 intersection = len(tokens1 & tokens2)
                 union = len(tokens1 | tokens2)
@@ -132,19 +184,12 @@ class PairwiseFeatureExtractor:
         """Extract OCR-based similarity features."""
         features = {}
 
-        ocr_text1 = obs1.get("ocr_text", "")
-        ocr_text2 = obs2.get("ocr_text", "")
-
-        if not ocr_text1 or not ocr_text2:
-            return features
-
-        # Lowercase for comparison
-        text1 = ocr_text1.lower()
-        text2 = ocr_text2.lower()
-
-        # Jaccard similarity on word sets
-        words1 = set(text1.split())
-        words2 = set(text2.split())
+        words1 = obs1.get("_ocr_words")
+        words2 = obs2.get("_ocr_words")
+        if words1 is None:
+            words1 = set(obs1.get("ocr_text", "").lower().split())
+        if words2 is None:
+            words2 = set(obs2.get("ocr_text", "").lower().split())
 
         if words1 and words2:
             intersection = len(words1 & words2)
@@ -173,14 +218,17 @@ class PairwiseFeatureExtractor:
         """Extract screenshot-based similarity features."""
         features = {}
 
-        # Check for perceptual hashes (would need to be computed elsewhere)
+        # Compare perceptual hashes by Hamming distance, not exact equality.
         phash1 = obs1.get("screenshot_phash")
         phash2 = obs2.get("screenshot_phash")
 
         if phash1 and phash2:
-            # Hamming distance would need to be computed
-            # For now, just check exact match
-            features["screenshot_phash_match"] = 1.0 if phash1 == phash2 else 0.0
+            try:
+                hash_bits = max(len(phash1), len(phash2)) * 4
+                distance = (int(phash1, 16) ^ int(phash2, 16)).bit_count()
+                features["screenshot_phash_match"] = 1.0 - distance / hash_bits
+            except (TypeError, ValueError):
+                pass
 
         return features
 

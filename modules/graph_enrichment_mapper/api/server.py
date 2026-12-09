@@ -84,6 +84,11 @@ def create_app() -> FastAPI:
         neo4j_ok = False
         neo4j_uri = os.getenv("NEO4J_URI", "bolt://localhost:7687")
         detail = _state.get("error", "not yet connected")
+        if _state.get("driver") is None:
+            try:
+                _get_mapper()
+            except HTTPException as exc:
+                detail = exc.detail
         if _state.get("driver"):
             try:
                 _state["driver"].run_query("RETURN 1 AS ping")

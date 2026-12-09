@@ -56,6 +56,17 @@ class TestTemporalGraphAnalyzer(unittest.TestCase):
         graph = self.analyzer.build_time_windowed_graph(window_days=7)
         self.assertGreater(graph.number_of_edges(), 0)
 
+    def test_count_time_windowed_edges_matches_graph(self):
+        self.analyzer.add_observation("obs_1", "2019-07-01T00:00:00Z")
+        self.analyzer.add_observation("obs_2", "2019-07-05T00:00:00Z")
+        self.analyzer.add_observation("obs_3", "2019-07-10T00:00:00Z")
+
+        node_count, edge_count = self.analyzer.count_time_windowed_edges(window_days=7)
+        graph = self.analyzer.build_time_windowed_graph(window_days=7)
+
+        self.assertEqual(node_count, graph.number_of_nodes())
+        self.assertEqual(edge_count, graph.number_of_edges())
+
     def test_detect_bursts(self):
         for i in range(10):
             self.analyzer.add_observation(f"obs_{i}", f"2019-07-01T00:00:00Z")

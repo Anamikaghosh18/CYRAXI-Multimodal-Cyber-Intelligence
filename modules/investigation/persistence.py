@@ -18,7 +18,7 @@ class InvestigationPersistence:
     def __init__(
         self,
         neo4j_driver: Optional[Neo4jDriver] = None,
-        output_dir: str = "output/investigations",
+        output_dir: str = "outputs/investigations",
     ):
         self.neo4j_driver = neo4j_driver
         self.output_dir = Path(output_dir)

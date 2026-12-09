@@ -3,9 +3,8 @@ Candidate Generation Strategy
 Generates observation pairs for similarity analysis using indexing strategies.
 """
 
-from typing import Dict, List, Set, Tuple, Optional, Generator
+from typing import Dict, List, Tuple, Optional, Generator
 from collections import defaultdict
-import hashlib
 
 
 class CandidateGenerator:
@@ -22,7 +21,6 @@ class CandidateGenerator:
         use_domain_index: bool = True,
         use_ip_index: bool = True,
         use_brand_index: bool = True,
-        use_url_similarity: bool = False,
         brand_candidate_limit: int = 50,
     ):
         """
@@ -33,14 +31,12 @@ class CandidateGenerator:
             use_domain_index: Use domain-based indexing
             use_ip_index: Use IP-based indexing
             use_brand_index: Use brand-based indexing (with limits)
-            use_url_similarity: Use URL token similarity (more expensive)
             brand_candidate_limit: Max candidates per brand to avoid popular brands
         """
         self.max_candidates_per_obs = max_candidates_per_obs
         self.use_domain_index = use_domain_index
         self.use_ip_index = use_ip_index
         self.use_brand_index = use_brand_index
-        self.use_url_similarity = use_url_similarity
         self.brand_candidate_limit = brand_candidate_limit
 
         # Indexes
@@ -93,34 +89,40 @@ class CandidateGenerator:
             how the pair was discovered (e.g., "shared_domain", "shared_ip").
         """
         target_obs_ids = [obs_id] if obs_id else list(self.observation_data.keys())
+        seen_pairs = set()
 
         for target_id in target_obs_ids:
             if target_id not in self.observation_data:
                 continue
 
             obs_data = self.observation_data[target_id]
-            candidates: Set[str] = set()
+            candidate_limit = max(0, self.max_candidates_per_obs)
+            if candidate_limit == 0:
+                continue
+            candidates: Dict[str, str] = {}
 
             # Domain-based candidates
             if self.use_domain_index:
                 domain = obs_data.get("domain") or obs_data.get("host")
                 if domain and domain in self.domain_index:
                     for candidate in self.domain_index[domain]:
-                        if candidate != target_id:
-                            candidates.add(candidate)
-                            yield (target_id, candidate, "shared_domain")
+                        if candidate != target_id and candidate not in candidates:
+                            candidates[candidate] = "shared_domain"
+                            if len(candidates) == candidate_limit:
+                                break
 
             # IP-based candidates
-            if self.use_ip_index:
+            if len(candidates) < candidate_limit and self.use_ip_index:
                 ip = obs_data.get("ip")
                 if ip and ip in self.ip_index:
                     for candidate in self.ip_index[ip]:
-                        if candidate != target_id:
-                            candidates.add(candidate)
-                            yield (target_id, candidate, "shared_ip")
+                        if candidate != target_id and candidate not in candidates:
+                            candidates[candidate] = "shared_ip"
+                            if len(candidates) == candidate_limit:
+                                break
 
             # Brand-based candidates (with limit)
-            if self.use_brand_index:
+            if len(candidates) < candidate_limit and self.use_brand_index:
                 brand = obs_data.get("brand")
                 if brand and brand in self.brand_index:
                     brand_obs = self.brand_index[brand]
@@ -130,14 +132,16 @@ class CandidateGenerator:
                         brand_obs = brand_obs[:self.brand_candidate_limit]
                     for candidate in brand_obs:
                         if candidate != target_id and candidate not in candidates:
-                            candidates.add(candidate)
-                            yield (target_id, candidate, "shared_brand")
+                            candidates[candidate] = "shared_brand"
+                            if len(candidates) == candidate_limit:
+                                break
 
-            # Enforce per-observation limit
-            if len(candidates) > self.max_candidates_per_obs:
-                # In production, could use ranking to keep best candidates
-                # For now, just take first N
-                candidates = set(list(candidates)[:self.max_candidates_per_obs])
+            for candidate, method in candidates.items():
+                pair_key = tuple(sorted((target_id, candidate)))
+                if pair_key in seen_pairs:
+                    continue
+                seen_pairs.add(pair_key)
+                yield (target_id, candidate, method)
 
     def get_statistics(self) -> Dict:
         """Get statistics about the indexes."""

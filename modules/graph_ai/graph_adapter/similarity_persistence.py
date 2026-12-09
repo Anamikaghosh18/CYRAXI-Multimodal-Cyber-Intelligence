@@ -3,14 +3,31 @@ Similarity Persistence
 Persists computed similarity results to Neo4j.
 """
 
-from typing import Dict, List, Optional
-from datetime import datetime, timezone
+from typing import Dict, List
 import hashlib
+import json
 from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver
 
 
 class SimilarityPersistence:
     """Persists similarity relationships to Neo4j."""
+
+    _UPSERT_QUERY = """
+    UNWIND $rows AS row
+    MERGE (o1:Observation {observation_id: row.obs_id_1})
+    MERGE (o2:Observation {observation_id: row.obs_id_2})
+    MERGE (o1)-[r:CANDIDATE_SIMILAR_TO]->(o2)
+    ON CREATE SET
+        r.similarity_id = row.sim_id,
+        r.algorithm_version = row.version,
+        r.run_id = row.run_id
+    SET
+        r.similarity_score = row.score,
+        r.category = row.category,
+        r.contributing_features = row.features,
+        r.explanation = row.explanation,
+        r.computed_at = row.computed_at
+    """
 
     def __init__(self, driver: Neo4jDriver):
         self.driver = driver
@@ -45,44 +62,29 @@ class SimilarityPersistence:
         Creates a CANDIDATE_SIMILAR_TO relationship between observations
         with all supporting metadata.
         """
-        # Generate stable similarity ID
+        row = self._similarity_row(obs_id_1, obs_id_2, similarity_result, run_id)
+        self.driver.run_write(self._UPSERT_QUERY, {"rows": [row]})
+
+    @staticmethod
+    def _similarity_row(
+        obs_id_1: str,
+        obs_id_2: str,
+        similarity_result: Dict,
+        run_id: str,
+    ) -> Dict:
         sim_id = f"sim_{hashlib.md5(f'{obs_id_1}_{obs_id_2}_{run_id}'.encode()).hexdigest()}"
-
-        self.driver.run_write(
-            """
-            MERGE (o1:Observation {observation_id: $obs_id_1})
-            MERGE (o2:Observation {observation_id: $obs_id_2})
-
-            MERGE (o1)-[r:CANDIDATE_SIMILAR_TO]->(o2)
-            ON CREATE SET
-                r.similarity_id = $sim_id,
-                r.similarity_score = $score,
-                r.category = $category,
-                r.contributing_features = $features,
-                r.explanation = $explanation,
-                r.algorithm_version = $version,
-                r.run_id = $run_id,
-                r.computed_at = $computed_at
-            ON MATCH SET
-                r.similarity_score = $score,
-                r.category = $category,
-                r.contributing_features = $features,
-                r.explanation = $explanation,
-                r.computed_at = $computed_at
-            """,
-            {
-                "obs_id_1": obs_id_1,
-                "obs_id_2": obs_id_2,
-                "sim_id": sim_id,
-                "score": similarity_result["similarity_score"],
-                "category": similarity_result["category"],
-                "features": similarity_result["contributing_features"],
-                "explanation": similarity_result["explanation"],
-                "version": similarity_result["algorithm_version"],
-                "run_id": run_id,
-                "computed_at": similarity_result["computed_at"],
-            },
-        )
+        return {
+            "obs_id_1": obs_id_1,
+            "obs_id_2": obs_id_2,
+            "sim_id": sim_id,
+            "score": similarity_result["similarity_score"],
+            "category": similarity_result["category"],
+            "features": json.dumps(similarity_result["contributing_features"]),
+            "explanation": similarity_result["explanation"],
+            "version": similarity_result["algorithm_version"],
+            "run_id": run_id,
+            "computed_at": similarity_result["computed_at"],
+        }
 
     def batch_persist_similarities(
         self,
@@ -90,16 +92,18 @@ class SimilarityPersistence:
         run_id: str,
     ) -> int:
         """Persist multiple similarity results in batch."""
-        count = 0
-        for sim in similarities:
-            self.persist_similarity(
+        rows = [
+            self._similarity_row(
                 sim["observation_id_1"],
                 sim["observation_id_2"],
                 sim,
                 run_id,
             )
-            count += 1
-        return count
+            for sim in similarities
+        ]
+        if rows:
+            self.driver.run_write(self._UPSERT_QUERY, {"rows": rows})
+        return len(rows)
 
     def get_similar_observations(
         self,
@@ -110,10 +114,11 @@ class SimilarityPersistence:
         """Retrieve observations similar to a given observation."""
         rows = self.driver.run_query(
             """
-            MATCH (o1:Observation {observation_id: $obs_id})-[r:CANDIDATE_SIMILAR_TO]->(o2:Observation)
+                        MATCH (observation:Observation {observation_id: $obs_id})
+                                    -[r:CANDIDATE_SIMILAR_TO]-(related:Observation)
             WHERE r.similarity_score >= $min_score
             RETURN
-                o2.observation_id AS observation_id,
+                                related.observation_id AS observation_id,
                 r.similarity_score AS similarity_score,
                 r.category AS category,
                 r.explanation AS explanation,
@@ -123,4 +128,9 @@ class SimilarityPersistence:
             """,
             {"obs_id": obs_id, "min_score": min_score, "limit": limit},
         )
+        for row in rows:
+            try:
+                row["features"] = json.loads(row["features"])
+            except (TypeError, ValueError, KeyError):
+                row["features"] = []
         return rows

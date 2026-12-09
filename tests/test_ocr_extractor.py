@@ -58,6 +58,7 @@ class TestOCRExtractor(unittest.TestCase):
             result["result"]["text_character_count"],
             len(result["result"]["extracted_text_raw"]),
         )
+        self.assertNotIn("identified_brands", result["result"])
         self.assertAlmostEqual(result["result"]["confidence_mean"], 0.952)
         for box in result["result"]["bounding_boxes"]:
             self.assertEqual(len(box["box_2d"]), 4)

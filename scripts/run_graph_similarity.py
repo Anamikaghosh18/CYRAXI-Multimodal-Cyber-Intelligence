@@ -8,16 +8,22 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List
 
 from modules.dataset_adapter.reader import PhishpediaDatasetReader
+from modules.dataset_adapter.artifacts import read_artifact, read_artifact_bytes
 from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver, GraphConnectionError
 from modules.graph_ai.candidate_generation.strategy import CandidateGenerator
-from modules.graph_ai.feature_extraction.pairwise_features import PairwiseFeatureExtractor
+from modules.graph_ai.feature_extraction.pairwise_features import (
+    PairwiseFeatureExtractor,
+    compute_perceptual_hash,
+)
 from modules.graph_ai.similarity.scorer import SimilarityScorer
 from modules.graph_ai.graph_adapter.similarity_persistence import SimilarityPersistence
 
@@ -83,7 +89,6 @@ def main():
     print(f"{'='*60}\n")
 
     # Load configurations
-    sim_config = load_config(args.config)
     cand_config = load_config(args.candidate_config)
 
     # Connect to Neo4j
@@ -117,24 +122,39 @@ def main():
     reader = PhishpediaDatasetReader(archive_path=args.archive)
 
     obs_count = 0
-    for obs in reader.stream_observations(limit=args.limit, offset=args.offset):
-        obs_id = obs["observation_id"]
+    with zipfile.ZipFile(args.archive, "r") as artifact_archive:
+        for obs in reader.stream_observations(limit=args.limit, offset=args.offset):
+            obs_id = obs["observation_id"]
+            html_text = read_artifact(artifact_archive, obs, "html")
+            ocr_text = read_artifact(artifact_archive, obs, "ocr")
+            screenshot_bytes = read_artifact_bytes(artifact_archive, obs, "screenshot")
+            html_hash = (
+                hashlib.sha256(html_text.encode("utf-8")).hexdigest()
+                if html_text else None
+            )
+            screenshot_phash = compute_perceptual_hash(screenshot_bytes)
 
-        # Flatten observation data for candidate generation
-        obs_flat = {
-            "url": obs.get("url", {}).get("raw", ""),
-            "host": obs.get("url", {}).get("host", ""),
-            "domain": obs.get("url", {}).get("domain", ""),
-            "ip": obs.get("network", {}).get("ip", ""),
-            "asn": obs.get("network", {}).get("asn", ""),
-            "country_code": obs.get("network", {}).get("country_code", ""),
-            "brand": obs.get("label", {}).get("ground_truth", {}).get("target_brand", ""),
-            "family_id": obs.get("source", {}).get("family_id", ""),
-        }
+            # Flatten observation data for candidate generation and scoring.
+            obs_flat = {
+                "url": obs.get("url", {}).get("raw", ""),
+                "host": obs.get("url", {}).get("host", ""),
+                "domain": obs.get("url", {}).get("domain", ""),
+                "ip": obs.get("network", {}).get("ip", ""),
+                "asn": obs.get("network", {}).get("asn", ""),
+                "country_code": obs.get("network", {}).get("country_code", ""),
+                "brand": obs.get("label", {}).get("ground_truth", {}).get("target_brand", ""),
+                "family_id": obs.get("source", {}).get("family_id", ""),
+                "html_hash": html_hash,
+                "ocr_text": ocr_text or "",
+                "screenshot_phash": screenshot_phash,
+            }
 
-        candidate_gen.add_observation(obs_id, obs_flat)
-        feature_extractor.cache_observation(obs_id, obs_flat)
-        obs_count += 1
+            candidate_gen.add_observation(obs_id, {
+                key: obs_flat[key]
+                for key in ("url", "host", "domain", "ip", "brand")
+            })
+            feature_extractor.cache_observation(obs_id, obs_flat)
+            obs_count += 1
 
     stats = candidate_gen.get_statistics()
     print(f"  [candidate] Indexes built: {stats['total_observations']} obs, "
@@ -148,7 +168,7 @@ def main():
     high_similarity_count = 0
     similarities_to_persist = []
 
-    for obs_id_1, obs_id_2, method in candidate_gen.generate_candidates():
+    for obs_id_1, obs_id_2, _method in candidate_gen.generate_candidates():
         total_candidates += 1
 
         # Extract features

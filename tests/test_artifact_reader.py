@@ -2,11 +2,65 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from modules.dataset_adapter.artifacts import read_artifact
+from modules.dataset_adapter.reader import (
+    PhishpediaDatasetReader,
+    generate_observation_id,
+)
 
 
 class TestArtifactReader(unittest.TestCase):
+
+    def test_direct_observation_lookups_use_cached_indexes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            archive_path = Path(temp) / "sample.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(
+                    "record_a/info.txt",
+                    "{'url': 'https://example.com/a', 'brand': 'Example'}",
+                )
+                archive.writestr(
+                    "record_b/info.txt",
+                    "{'url': 'https://example.net/b', 'brand': 'Other'}",
+                )
+
+            reader = PhishpediaDatasetReader(str(archive_path))
+            observation_id = reader.get_observation_by_id(
+                generate_observation_id("phishpedia_primary", "record_a")
+            )
+            observation = reader.get_observation_by_url("https://example.net/b")
+            repeated = reader.get_observation_by_url("https://example.net/b")
+
+            self.assertEqual(observation_id["source_record_id"], "record_a")
+            self.assertEqual(observation["source_record_id"], "record_b")
+            self.assertEqual(repeated["observation_id"], observation["observation_id"])
+            self.assertIsNotNone(reader._record_by_url)
+
+    def test_stream_reuses_zip_directory_index(self):
+        with tempfile.TemporaryDirectory() as temp:
+            archive_path = Path(temp) / "sample.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("record_a/info.txt", "{}")
+                archive.writestr("record_b/info.txt", "{}")
+
+            reader = PhishpediaDatasetReader(str(archive_path))
+            original_namelist = zipfile.ZipFile.namelist
+            calls = 0
+
+            def counted_namelist(archive):
+                nonlocal calls
+                calls += 1
+                return original_namelist(archive)
+
+            with patch.object(zipfile.ZipFile, "namelist", counted_namelist):
+                first = list(reader.stream_observations(limit=1))
+                second = list(reader.stream_observations(limit=1))
+
+            self.assertEqual(len(first), 1)
+            self.assertEqual(len(second), 1)
+            self.assertEqual(calls, 1)
 
     def test_reads_text_from_zip(self):
         with tempfile.TemporaryDirectory() as temp:

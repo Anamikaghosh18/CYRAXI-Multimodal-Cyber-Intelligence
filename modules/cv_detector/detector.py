@@ -157,8 +157,6 @@ def detect_logo_candidates(
                     "aspect_ratio": round(crop.width / crop.height, 4),
                 },
                 "detector_confidence": None,
-                "brand_matches": [],
-                "brand_identified": False,
             })
         except (ValueError, OverflowError):
             rejected_count += 1
@@ -181,11 +179,6 @@ def detect_logo_candidates(
                 "num_candidates_found": 0,
             },
             "detected_elements": [],
-            "visual_identity_verdict": {
-                "top_matched_brand": None,
-                "top_similarity_score": None,
-                "confidence": None,
-            },
             "brand_match_performed": False,
         }
         status = "partial" if rejected_count else "skipped"
@@ -201,11 +194,6 @@ def detect_logo_candidates(
                 "num_candidates_found": len(candidates),
             },
             "detected_elements": candidates,
-            "visual_identity_verdict": {
-                "top_matched_brand": None,
-                "top_similarity_score": None,
-                "confidence": None,
-            },
             "brand_match_performed": False,
         }
         status = "partial"

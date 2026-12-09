@@ -3,7 +3,7 @@ Temporal Graph Analysis Module
 Analyzes temporal patterns in phishing observations.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict
 import networkx as nx
@@ -48,7 +48,8 @@ class TemporalGraphAnalyzer:
 
         # Create edges between observations within time window
         for i, (obs_id_1, ts_1) in enumerate(sorted_obs):
-            for obs_id_2, ts_2 in sorted_obs[i+1:]:
+            for j in range(i + 1, len(sorted_obs)):
+                obs_id_2, ts_2 = sorted_obs[j]
                 time_diff = (ts_2 - ts_1).days
                 if time_diff <= window_days:
                     self.graph.add_edge(obs_id_1, obs_id_2, weight=1.0 / (time_diff + 1))
@@ -56,6 +57,20 @@ class TemporalGraphAnalyzer:
                     break  # Stop when beyond window (since sorted)
 
         return self.graph
+
+    def count_time_windowed_edges(self, window_days: int = 7) -> Tuple[int, int]:
+        """Count temporal edges without allocating a NetworkX graph."""
+        sorted_obs = sorted(self.observations_by_time, key=lambda x: x[1])
+        edge_count = 0
+        end = 1
+
+        for start, (_, timestamp) in enumerate(sorted_obs):
+            end = max(end, start + 1)
+            while end < len(sorted_obs) and (sorted_obs[end][1] - timestamp).days <= window_days:
+                end += 1
+            edge_count += end - start - 1
+
+        return len({obs_id for obs_id, _ in sorted_obs}), edge_count
 
     def detect_bursts(
         self,
@@ -102,14 +117,18 @@ class TemporalGraphAnalyzer:
         """
         Analyze how communities evolve over time.
         """
-        if not self.graph.number_of_nodes():
+        if not self.observations_by_time:
             return []
 
         # Group observations by time bucket
+        latest_by_id = {}
+        for obs_id, timestamp in self.observations_by_time:
+            if obs_id not in latest_by_id or timestamp > latest_by_id[obs_id]:
+                latest_by_id[obs_id] = timestamp
+
         time_buckets = defaultdict(list)
-        for node, data in self.graph.nodes(data=True):
-            if 'time_bucket' in data:
-                time_buckets[data['time_bucket']].append(node)
+        for obs_id, timestamp in latest_by_id.items():
+            time_buckets[timestamp.strftime('%Y-%W')].append(obs_id)
 
         cluster_analysis = []
         for bucket, obs_ids in time_buckets.items():

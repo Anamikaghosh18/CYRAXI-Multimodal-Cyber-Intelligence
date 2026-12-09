@@ -65,14 +65,17 @@ class CommunityDetector:
         if self.graph.number_of_nodes() == 0:
             return {}
 
-        try:
-            import community as community_louvain
-            partition = community_louvain.best_partition(self.graph, resolution=resolution)
-            return partition
-        except ImportError:
-            # Fallback to connected components if python-louvain not available
-            print("  [WARNING] python-louvain not installed, using connected components")
-            return self._connected_components_fallback()
+        if self.use_louvain:
+            try:
+                import community as community_louvain
+                return community_louvain.best_partition(
+                    self.graph,
+                    resolution=resolution,
+                    random_state=0,
+                )
+            except ImportError:
+                pass
+        return self._connected_components_fallback()
 
     def _connected_components_fallback(self) -> Dict[str, int]:
         """Fallback to connected components if Louvain unavailable."""

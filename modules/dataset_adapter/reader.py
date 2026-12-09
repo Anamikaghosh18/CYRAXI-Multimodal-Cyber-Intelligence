@@ -223,6 +223,96 @@ class PhishpediaDatasetReader:
     def __init__(self, archive_path: str, dataset_id: str = "phishpedia_primary"):
         self.archive_path = archive_path
         self.dataset_id = dataset_id
+        self._archive_signature = None
+        self._files_by_record = None
+        self._record_ids = None
+        self._record_by_observation_id = None
+        self._record_by_url = None
+
+    def _index_archive(self, archive: zipfile.ZipFile) -> None:
+        stat = os.stat(self.archive_path)
+        signature = (stat.st_mtime_ns, stat.st_size)
+        if signature == self._archive_signature:
+            return
+
+        files_by_record = {}
+        for name in archive.namelist():
+            parts = name.strip("/").split("/")
+            if len(parts) >= 2:
+                files_by_record.setdefault(parts[0], []).append(parts[1])
+
+        self._archive_signature = signature
+        self._files_by_record = files_by_record
+        self._record_ids = sorted(files_by_record)
+        self._record_by_observation_id = {
+            generate_observation_id(self.dataset_id, record_id): record_id
+            for record_id in self._record_ids
+        }
+        self._record_by_url = None
+
+    def _read_observation(
+        self,
+        archive: zipfile.ZipFile,
+        record_id: str,
+    ) -> Dict[str, Any]:
+        available_files = self._files_by_record[record_id]
+        info_dict = {}
+        if "info.txt" in available_files:
+            try:
+                raw_bytes = archive.read(f"{record_id}/info.txt")
+                content_str = raw_bytes.decode("utf-8", errors="replace")
+                info_dict = parse_info_content(content_str)
+            except Exception:
+                info_dict = {}
+
+        return record_to_canonical_observation(
+            dataset_id=self.dataset_id,
+            source_record_id=record_id,
+            info_dict=info_dict,
+            available_files=available_files,
+            source_archive_path=self.archive_path,
+        )
+
+    def get_observation_by_id(self, observation_id: str) -> Optional[Dict[str, Any]]:
+        """Look up one observation using its deterministic archive ID."""
+        if not os.path.exists(self.archive_path):
+            raise FileNotFoundError(f"Archive not found: {self.archive_path}")
+
+        with zipfile.ZipFile(self.archive_path, "r") as archive:
+            self._index_archive(archive)
+            record_id = self._record_by_observation_id.get(observation_id)
+            if record_id is None:
+                return None
+            return self._read_observation(archive, record_id)
+
+    def get_observation_by_url(self, url: str) -> Optional[Dict[str, Any]]:
+        """Look up an observation by raw URL, caching the URL-to-record index."""
+        if not os.path.exists(self.archive_path):
+            raise FileNotFoundError(f"Archive not found: {self.archive_path}")
+
+        with zipfile.ZipFile(self.archive_path, "r") as archive:
+            self._index_archive(archive)
+            if self._record_by_url is None:
+                record_by_url = {}
+                for record_id in self._record_ids:
+                    available_files = self._files_by_record[record_id]
+                    if "info.txt" not in available_files:
+                        continue
+                    try:
+                        info_bytes = archive.read(f"{record_id}/info.txt")
+                        info_dict = parse_info_content(
+                            info_bytes.decode("utf-8", errors="replace")
+                        )
+                    except Exception:
+                        continue
+                    raw_url = info_dict.get("url") or ""
+                    record_by_url.setdefault(raw_url, record_id)
+                self._record_by_url = record_by_url
+
+            record_id = self._record_by_url.get(url)
+            if record_id is None:
+                return None
+            return self._read_observation(archive, record_id)
 
     def stream_observations(self, limit: int = 50, offset: int = 0) -> Generator[Dict[str, Any], None, None]:
         """Stream canonical observation objects from archive without loading all records into memory."""
@@ -230,35 +320,8 @@ class PhishpediaDatasetReader:
             raise FileNotFoundError(f"Archive not found: {self.archive_path}")
 
         with zipfile.ZipFile(self.archive_path, "r") as zf:
-            # Group entries by top-level capture directory
-            dirs_seen = {}
-            for name in zf.namelist():
-                parts = name.strip("/").split("/")
-                if len(parts) >= 2:
-                    top_dir = parts[0]
-                    file_name = parts[1]
-                    if top_dir not in dirs_seen:
-                        dirs_seen[top_dir] = []
-                    dirs_seen[top_dir].append(file_name)
-
-            sorted_dirs = sorted(dirs_seen.keys())
-            target_dirs = sorted_dirs[offset : offset + limit]
+            self._index_archive(zf)
+            target_dirs = self._record_ids[offset : offset + limit]
 
             for d in target_dirs:
-                available_files = dirs_seen[d]
-                info_dict = {}
-                if "info.txt" in available_files:
-                    try:
-                        raw_bytes = zf.read(f"{d}/info.txt")
-                        content_str = raw_bytes.decode("utf-8", errors="replace")
-                        info_dict = parse_info_content(content_str)
-                    except Exception:
-                        info_dict = {}
-
-                yield record_to_canonical_observation(
-                    dataset_id=self.dataset_id,
-                    source_record_id=d,
-                    info_dict=info_dict,
-                    available_files=available_files,
-                    source_archive_path=self.archive_path
-                )
+                yield self._read_observation(zf, d)

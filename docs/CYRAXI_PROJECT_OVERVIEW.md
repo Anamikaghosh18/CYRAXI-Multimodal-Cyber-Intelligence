@@ -7,6 +7,7 @@
 
 ## Table of Contents
 
+0. [Product Requirements Document](PRD.md)
 1. [Project Summary](#1-project-summary)
 2. [System Architecture](#2-system-architecture)
 3. [Module Pipeline](#3-module-pipeline)
@@ -16,6 +17,8 @@
 7. [API Reference](#7-api-reference)
 
 ---
+
+The current product and research direction is defined in the [CYRAXI Product Requirements Document](PRD.md). It distinguishes phishing detection from campaign discovery and specifies the data boundaries and evaluation protocol for future work.
 
 ## 1. Project Summary
 

@@ -4,6 +4,7 @@ import {
   Search,
   History,
   Shield,
+  BarChart2,
 } from 'lucide-react';
 import { cn } from '../lib/utils.js';
 
@@ -11,6 +12,7 @@ const navigation = [
   { name: 'Workbench', href: '/', icon: LayoutDashboard },
   { name: 'New Investigation', href: '/investigate', icon: Search },
   { name: 'Saved Reports', href: '/history', icon: History },
+  { name: 'Performance', href: '/metrics', icon: BarChart2 },
 ];
 
 export function Layout({ children }) {

@@ -46,16 +46,22 @@ class TestFusionEngine(unittest.TestCase):
             }),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
-        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["status"], "partial")
         self.assertAlmostEqual(
             result["result"]["classification"]["confidence_score"], 0.6182
         )
+        self.assertEqual(result["result"]["classification"]["verdict"], "suspicious")
+        self.assertFalse(result["result"]["classification"]["is_phishing_predicted"])
         self.assertEqual(result["result"]["active_modalities"], ["url", "html_nlp"])
         self.assertEqual(
             [item["score"] for item in result["result"]["evidence_summary"]],
             [0.8, 0.4, None, None],
         )
         self.assertIn("uncalibrated", " ".join(result["result"]["limitations"]))
+        self.assertIn(
+            "W_MODALITY_CONFLICT",
+            [warning["code"] for warning in result["warnings"]],
+        )
 
     def test_one_valid_probability_is_renormalized_to_full_active_weight(self):
         outputs = [
@@ -129,7 +135,19 @@ class TestFusionEngine(unittest.TestCase):
                 result = fuse_predictions(OBS_ID, RUN_ID, [])
         self.assertEqual(result["status"], "error")
         self.assertEqual(result["warnings"][0]["code"], "W_FUSION_CONFIG_INVALID")
-        self.assertIn("non-negative", result["error_details"]["message"])
+        self.assertIn("[0, 1]", result["error_details"]["message"])
+
+    def test_scoring_thresholds_produce_phishing_suspicious_or_negative(self):
+        outputs = [
+            envelope("url", score=0.6, predicted=False),
+            envelope("html_nlp", status="skipped"),
+            envelope("ocr", status="skipped"),
+            envelope("computer_vision", status="skipped"),
+        ]
+
+        result = fuse_predictions(OBS_ID, RUN_ID, outputs)
+
+        self.assertEqual(result["result"]["classification"]["verdict"], "suspicious")
 
     def test_invalid_probability_is_rejected(self):
         outputs = [
@@ -141,6 +159,19 @@ class TestFusionEngine(unittest.TestCase):
         self.assertIn(
             "W_INVALID_MODALITY_SCORE",
             [warning["code"] for warning in result["warnings"]],
+        )
+
+    def test_evidence_only_modalities_do_not_change_numeric_score(self):
+        outputs = [
+            envelope("url", score=0.2, predicted=False),
+            envelope("html_nlp", score=0.8, predicted=True),
+            envelope("ocr", result={"text_character_count": 20}),
+            envelope("computer_vision", result={"detected_elements": [{}, {}]}),
+        ]
+        result = fuse_predictions(OBS_ID, RUN_ID, outputs)
+
+        self.assertAlmostEqual(
+            result["result"]["classification"]["confidence_score"], 0.4727
         )
 
 

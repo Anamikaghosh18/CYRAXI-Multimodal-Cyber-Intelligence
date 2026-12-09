@@ -9,18 +9,19 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "configs" / "fusion_weights.yaml"
 ALL_MODALITIES = ("url", "html_nlp", "ocr", "computer_vision")
 PROBABILITY_MODALITIES = ("url", "html_nlp")
+FUSION_THRESHOLDS = ("phishing_verdict_threshold", "suspicious_verdict_threshold")
 
 
 class FusionConfigurationError(ValueError):
     """Raised when fusion weights are absent or malformed."""
 
 
-def _load_weights(config_path=None):
-    """Read and validate the small weights mapping in the project YAML file.
+def _load_fusion_config(config_path=None):
+    """Read and validate active scoring weights and verdict thresholds.
 
     PyYAML is not part of this repository's dependency set. This parser accepts
-    the scalar mapping used by configs/fusion_weights.yaml and rejects nested,
-    duplicate, unknown, or malformed weight entries instead of guessing.
+    the scalar mappings used by configs/fusion_weights.yaml and rejects nested,
+    duplicate, unknown, or malformed entries instead of guessing.
     """
     path = Path(config_path or CONFIG_PATH)
     try:
@@ -30,9 +31,10 @@ def _load_weights(config_path=None):
             f"Could not read fusion weights from {path}: {exc}"
         ) from exc
 
-    in_weights = False
-    found_weights = False
+    section = None
+    found_sections = set()
     weights = {}
+    thresholds = {}
     for line_number, raw_line in enumerate(lines, start=1):
         content = raw_line.split("#", 1)[0].rstrip()
         if not content.strip():
@@ -41,11 +43,13 @@ def _load_weights(config_path=None):
         stripped = content.strip()
 
         if indent == 0:
-            in_weights = stripped == "weights:"
-            found_weights = found_weights or in_weights
+            section_name = stripped[:-1] if stripped.endswith(":") else ""
+            section = section_name if section_name in {"weights", "thresholds"} else None
+            if section:
+                found_sections.add(section)
             continue
 
-        if not in_weights:
+        if section is None:
             continue
 
         if indent != 2:
@@ -58,42 +62,53 @@ def _load_weights(config_path=None):
                 f"Invalid weight entry at {path}:{line_number}: {stripped}"
             )
         name, raw_value = match.groups()
-        if name not in ALL_MODALITIES:
+        target = weights if section == "weights" else thresholds
+        allowed_names = PROBABILITY_MODALITIES if section == "weights" else FUSION_THRESHOLDS
+        if name not in allowed_names:
             raise FusionConfigurationError(
-                f"Unknown modality weight '{name}' at {path}:{line_number}"
+                f"Unknown {section[:-1] if section.endswith('s') else section} '{name}' at {path}:{line_number}"
             )
-        if name in weights:
+        if name in target:
             raise FusionConfigurationError(
-                f"Duplicate modality weight '{name}' at {path}:{line_number}"
+                f"Duplicate {section[:-1] if section.endswith('s') else section} '{name}' at {path}:{line_number}"
             )
         try:
             value = float(raw_value)
         except ValueError as exc:
             raise FusionConfigurationError(
-                f"Weight for {name} must be a finite non-negative number"
+                f"Value for {name} must be a finite number in [0, 1]"
             ) from exc
-        if not math.isfinite(value) or value < 0:
+        if not math.isfinite(value) or value < 0 or value > 1:
             raise FusionConfigurationError(
-                f"Weight for {name} must be a finite non-negative number"
+                f"Value for {name} must be a finite number in [0, 1]"
             )
-        weights[name] = value
+        target[name] = value
 
-    if not found_weights:
+    if "weights" not in found_sections:
         raise FusionConfigurationError(f"Missing 'weights:' mapping in {path}")
-    missing = [name for name in ALL_MODALITIES if name not in weights]
-    if missing:
+    missing_weights = [name for name in PROBABILITY_MODALITIES if name not in weights]
+    if missing_weights:
         raise FusionConfigurationError(
-            "Missing modality weights: " + ", ".join(missing)
+            "Missing scoring modality weights: " + ", ".join(missing_weights)
         )
-    if sum(weights[name] for name in PROBABILITY_MODALITIES) <= 0:
+    if sum(weights.values()) <= 0:
         raise FusionConfigurationError(
-            "At least one probability-capable modality weight must be positive"
+            "At least one scoring modality weight must be positive"
         )
-    if not math.isfinite(sum(weights[name] for name in PROBABILITY_MODALITIES)):
+    if not math.isfinite(sum(weights.values())):
         raise FusionConfigurationError(
-            "Probability-capable modality weights have a non-finite total"
+            "Scoring modality weights have a non-finite total"
         )
-    return weights
+    missing_thresholds = [name for name in FUSION_THRESHOLDS if name not in thresholds]
+    if missing_thresholds:
+        raise FusionConfigurationError(
+            "Missing verdict thresholds: " + ", ".join(missing_thresholds)
+        )
+    if thresholds["suspicious_verdict_threshold"] > thresholds["phishing_verdict_threshold"]:
+        raise FusionConfigurationError(
+            "Suspicious threshold must not exceed the phishing threshold"
+        )
+    return weights, thresholds
 
 
 def _warning(code, message, artifact_ref=None):
@@ -224,7 +239,7 @@ def fuse_predictions(observation_id, run_id, outputs):
     """Fuse compatible URL/HTML probabilities and report other evidence only."""
     started = time.perf_counter()
     try:
-        weights = _load_weights()
+        weights, thresholds = _load_fusion_config()
     except FusionConfigurationError as exc:
         warning = _warning(
             "W_FUSION_CONFIG_INVALID",
@@ -249,6 +264,7 @@ def fuse_predictions(observation_id, run_id, outputs):
     seen = set()
     evidence_summary = []
     probability_scores = []
+    model_predictions = []
     skipped = []
 
     for output in outputs or []:
@@ -316,6 +332,8 @@ def fuse_predictions(observation_id, run_id, outputs):
         evidence, score = _evidence_for(modality, output)
         evidence_summary.append(evidence)
         if modality in PROBABILITY_MODALITIES:
+            classification = ((output.get("result") or {}).get("classification") or {})
+            prediction = classification.get("is_phishing_predicted")
             if score is None:
                 warnings.append(_warning(
                     "W_INVALID_MODALITY_SCORE",
@@ -330,6 +348,8 @@ def fuse_predictions(observation_id, run_id, outputs):
                 skipped.append(modality)
             else:
                 probability_scores.append((modality, score, weights[modality]))
+                if isinstance(prediction, bool):
+                    model_predictions.append(prediction)
 
     for modality in ALL_MODALITIES:
         if modality not in seen:
@@ -342,7 +362,7 @@ def fuse_predictions(observation_id, run_id, outputs):
     active_weight = sum(weight for _, _, weight in probability_scores)
     active_modalities = [modality for modality, _, _ in probability_scores]
     limitations = [
-        "OCR and CV signals are evidence only and do not contribute to the phishing score",
+        "Only URL and HTML/NLP contribute numeric scores; OCR and CV remain supporting evidence",
         "URL and HTML baseline scores are heuristic and uncalibrated",
         "No domain authorization or brand ownership is inferred",
         "Each modality contributes at most one score; duplicate modality outputs are ignored",
@@ -353,12 +373,26 @@ def fuse_predictions(observation_id, run_id, outputs):
             value * (weight / active_weight)
             for _, value, weight in probability_scores
         )
-        predicted = score >= 0.5
+        phishing_threshold = thresholds["phishing_verdict_threshold"]
+        suspicious_threshold = thresholds["suspicious_verdict_threshold"]
+        predicted = score >= phishing_threshold
+        model_disagreement = len(set(model_predictions)) > 1
+        if predicted:
+            verdict = "phishing"
+        elif score >= suspicious_threshold or model_disagreement:
+            verdict = "suspicious"
+        else:
+            verdict = "not_phishing"
+        if model_disagreement:
+            warnings.append(_warning(
+                "W_MODALITY_CONFLICT",
+                "URL and HTML/NLP predictions disagree; assessment is marked suspicious",
+            ))
         result = {
             "classification": {
                 "is_phishing_predicted": predicted,
                 "confidence_score": round(score, 4),
-                "verdict": "phishing" if predicted else "not_phishing",
+                "verdict": verdict,
             },
             "active_modalities": active_modalities,
             "skipped_modalities": sorted(set(skipped)),

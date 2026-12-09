@@ -1,41 +1,130 @@
-# CYRAXI — Local Development Services
-# Usage: docker compose up -d
-# Neo4j Browser: http://localhost:7474  (user: neo4j / pass: cyraxi_dev)
-# Bolt URI:      bolt://localhost:7687
+# ============================================================
+#  CYRAXI — Full Stack Docker Compose
+#
+#  Services:
+#    neo4j    — Knowledge graph database (port 7474 / 7687)
+#    rustfs   — S3-compatible artifact storage (port 9000 / 9001)
+#    backend  — Investigation API (:8002) + Graph API (:8001)
+#    frontend — React dashboard (port 3000)
+#
+#  Quick start:
+#    cp .env.example .env        # configure secrets
+#    docker compose up -d        # start all services
+#    docker compose logs -f backend   # watch logs
+#
+#  Dataset:
+#    The backend streams the Phishpedia dataset directly from
+#    Google Drive — no manual download needed.
+#    Set GDRIVE_DATASET_FILE_ID in .env if the file ID changes.
+# ============================================================
 
 services:
+
+  # ── Neo4j Knowledge Graph ──────────────────────────────────────────────────
   neo4j:
     image: neo4j:5.20-community
     container_name: cyraxi-neo4j
     restart: unless-stopped
     ports:
-      - "7474:7474"   # HTTP browser UI
-      - "7687:7687"   # Bolt protocol (driver connection)
+      - "7474:7474"   # Browser UI  → http://localhost:7474
+      - "7687:7687"   # Bolt driver → bolt://localhost:7687
     environment:
-      - NEO4J_AUTH=neo4j/cyraxi_dev
-      - NEO4J_PLUGINS=["apoc"]
-      - NEO4J_dbms_security_procedures_unrestricted=apoc.*
-      - NEO4J_server_memory_heap_max__size=1G
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-cyraxi_dev}"
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      NEO4J_server_memory_heap_max__size: "1G"
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7474"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
 
+  # ── RustFS — S3-compatible Artifact Storage ────────────────────────────────
   rustfs:
     image: rustfs/rustfs:1.0.3
     container_name: cyraxi-rustfs
     restart: unless-stopped
     command: ["/data"]
     ports:
-      - "9000:9000"   # S3-compatible API
-      - "9001:9001"   # RustFS console
+      - "9000:9000"   # S3 API    → http://localhost:9000
+      - "9001:9001"   # Console   → http://localhost:9001
     environment:
-      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-cyraxiadmin}
-      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-cyraxi-local-change-this}
+      RUSTFS_ACCESS_KEY: "${S3_ACCESS_KEY_ID:-cyraxiadmin}"
+      RUSTFS_SECRET_KEY: "${S3_SECRET_ACCESS_KEY:-cyraxi-secret}"
       RUSTFS_CONSOLE_ENABLE: "true"
     volumes:
       - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
 
+  # ── CYRAXI Backend ─────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cyraxi-backend
+    restart: unless-stopped
+    ports:
+      - "8001:8001"   # Graph API          → http://localhost:8001/docs
+      - "8002:8002"   # Investigation API  → http://localhost:8002/docs
+    environment:
+      CYRAXI_ENV: "production"
+      CYRAXI_HOST: "0.0.0.0"
+      # Neo4j — uses internal Docker network hostname
+      NEO4J_URI: "bolt://neo4j:7687"
+      NEO4J_USER: "${NEO4J_USER:-neo4j}"
+      NEO4J_USERNAME: "${NEO4J_USER:-neo4j}"
+      NEO4J_PASSWORD: "${NEO4J_PASSWORD:-cyraxi_dev}"
+      # RustFS / S3 artifact storage
+      CYRAXI_ARTIFACT_STORAGE: "s3"
+      S3_ENDPOINT_URL: "http://rustfs:9000"
+      S3_BUCKET: "${S3_BUCKET:-cyraxi-artifacts}"
+      S3_REGION: "us-east-1"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-cyraxiadmin}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-cyraxi-secret}"
+      # Google Drive dataset streaming + local test archive path
+      GDRIVE_DATASET_FILE_ID: "${GDRIVE_DATASET_FILE_ID:-1ZrpEFKKjqUmbu5IQAZwQOzEjKfxRpS4p}"
+      PHISHPEDIA_ARCHIVE_PATH: "${PHISHPEDIA_ARCHIVE_PATH:-data/phish_sample_test.zip}"
+      # Pipeline defaults
+      ENABLE_URL_ANALYZER: "true"
+      ENABLE_HTML_ANALYZER: "true"
+      ENABLE_OCR_EXTRACTOR: "true"
+      ENABLE_CV_DETECTOR: "true"
+      ENABLE_FUSION_ENGINE: "true"
+      ENABLE_NEO4J_INGESTION: "true"
+    volumes:
+      - ./data:/app/data
+      - backend_outputs:/app/outputs
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+
+  # ── Frontend React Dashboard ───────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: "http://localhost:8002"
+        VITE_GRAPH_API_URL: "http://localhost:8001"
+    container_name: cyraxi-frontend
+    restart: unless-stopped
+    ports:
+      - "3001:3000"   # Dashboard → http://localhost:3001
+    depends_on:
+      - backend
+
+# ── Named Volumes ──────────────────────────────────────────────────────────────
 volumes:
   neo4j_data:
   neo4j_logs:
   rustfs_data:
+  backend_outputs:

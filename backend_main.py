@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from modules.dataset_adapter.s3_artifacts import load_project_env
 
 
 ROOT = Path(__file__).resolve().parent
@@ -16,6 +19,7 @@ SERVICES = (
 
 
 def main() -> int:
+    load_project_env()
     processes: list[tuple[str, int, subprocess.Popen]] = []
     try:
         for name, app, port in SERVICES:
@@ -26,7 +30,7 @@ def main() -> int:
                     "uvicorn",
                     app,
                     "--host",
-                    "127.0.0.1",
+                    os.getenv("CYRAXI_HOST", "127.0.0.1"),
                     "--port",
                     str(port),
                 ],

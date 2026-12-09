@@ -233,7 +233,6 @@ def extract_ocr(
         ),
         "bounding_boxes": bounding_boxes,
         "extracted_credentials_keywords": keywords,
-        "identified_brands": [],
         "source": source,
     }
     output["warnings"] = warnings

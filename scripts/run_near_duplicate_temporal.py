@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from modules.dataset_adapter.reader import PhishpediaDatasetReader
+from modules.dataset_adapter.artifacts import read_artifact_bytes
 from modules.graph_ai.near_duplicate.detector import NearDuplicateDetector
 from modules.graph_ai.temporal.analyzer import TemporalGraphAnalyzer
 from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver, GraphConnectionError
@@ -38,24 +39,17 @@ def run_near_duplicate_analysis(
 
     print(f"[Indexing] Processing HTML content...")
     count = 0
-    for obs in reader.stream_observations(limit=limit, offset=0):
-        obs_id = obs["observation_id"]
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for obs in reader.stream_observations(limit=limit, offset=0):
+            html_bytes = read_artifact_bytes(zf, obs, "html")
+            if html_bytes is None:
+                continue
 
-        # Read HTML from zip
-        source_id = obs.get("source_record_id")
-        try:
-            with zipfile.ZipFile(archive_path, "r") as zf:
-                html_path = f"{source_id}/html.txt"
-                if html_path in zf.namelist():
-                    html_bytes = zf.read(html_path)
-                    html_text = html_bytes.decode("utf-8", errors="replace")
-                    detector.add_html(obs_id, html_text)
-                    count += 1
-
-                    if count % 100 == 0:
-                        print(f"  Processed {count} HTML documents")
-        except Exception:
-            pass
+            html_text = html_bytes.decode("utf-8", errors="replace")
+            detector.add_html(obs["observation_id"], html_text)
+            count += 1
+            if count % 100 == 0:
+                print(f"  Processed {count} HTML documents")
 
     stats = detector.get_statistics()
     print(f"\n[Statistics] {stats}\n")
@@ -140,8 +134,8 @@ def run_temporal_analysis(
 
     # Build time-windowed graph
     print(f"\n[Graph] Building time-windowed graph ({window_days}-day window)...")
-    graph = analyzer.build_time_windowed_graph(window_days=window_days)
-    print(f"  Graph: {graph.number_of_nodes()} nodes, {graph.number_of_edges()} edges")
+    node_count, edge_count = analyzer.count_time_windowed_edges(window_days=window_days)
+    print(f"  Graph: {node_count} nodes, {edge_count} edges")
 
     # Analyze temporal clusters
     print(f"\n[Clusters] Analyzing temporal patterns...")

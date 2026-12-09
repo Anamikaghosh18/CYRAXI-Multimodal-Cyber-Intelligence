@@ -9,8 +9,6 @@ import {
   Clock,
   Globe,
   Network,
-  FileText,
-  Image,
   ArrowLeft,
   Loader2
 } from 'lucide-react';
@@ -32,6 +30,12 @@ function DataPoint({ label, value }) {
 function SignalChips({ items, empty }) {
   if (!items?.length) return <p className="pt-1 text-xs text-neutral-400">{empty}</p>;
   return <div className="flex flex-wrap gap-1.5 pt-1">{items.map((item) => <span key={item} className="rounded-md border border-accent-200 bg-accent-50 px-2 py-1 text-[10px] font-medium text-neutral-800">{item}</span>)}</div>;
+}
+
+function moduleStatusVariant(status) {
+  if (status === 'success') return 'success';
+  if (status === 'partial' || status === 'error') return 'warning';
+  return 'neutral';
 }
 
 export function InvestigationReport() {
@@ -81,6 +85,7 @@ export function InvestigationReport() {
   const fusion = data.module_results?.multimodal_fusion;
   const fusionClassification = fusion?.result?.classification;
   const modules = data.module_results || {};
+  const graphIntelligence = data.graph_intelligence || {};
   const urlOutput = modules.url?.result || {};
   const htmlOutput = modules.html_nlp?.result || {};
   const ocrOutput = modules.ocr?.result || {};
@@ -93,34 +98,6 @@ export function InvestigationReport() {
   const visualCandidates = visualOutput.detected_elements || [];
   const availableModules = ['url', 'html_nlp', 'ocr', 'computer_vision', 'multimodal_fusion']
     .filter((key) => ['success', 'partial'].includes(modules[key]?.status)).length;
-  const moduleStatusVariant = (status) => {
-    if (status === 'success') return 'success';
-    if (status === 'partial' || status === 'error') return 'warning';
-    return 'neutral';
-  };
-  const describeModule = (key, result) => {
-    const payload = result?.result || {};
-    if (key === 'url') return payload.classification?.top_risk_factors?.join(', ')
-      || payload.classification?.verdict?.replace('_', ' ')
-      || payload.extracted_indicators?.domain
-      || null;
-    if (key === 'html_nlp') return payload.nlp_signals?.urgency_cues?.length
-      ? `Urgency cues: ${payload.nlp_signals.urgency_cues.join(', ')}`
-      : payload.dom_features?.form_action_count != null
-        ? `${payload.dom_features.form_action_count} form(s), ${payload.dom_features.iframe_count || 0} iframe(s)`
-        : null;
-    if (key === 'ocr') return payload.text_character_count
-      ? `${payload.text_character_count} characters · ${(payload.extracted_credentials_keywords || []).length} credential keyword(s)`
-      : null;
-    if (key === 'computer_vision') return payload.classification?.num_candidates_found != null
-      ? `${payload.classification.num_candidates_found} logo candidate crop(s); brand match ${payload.brand_match_performed ? 'performed' : 'not performed'}`
-      : null;
-    if (key === 'multimodal_fusion') return payload.insufficient_evidence
-      ? 'Evidence was insufficient to produce a score.'
-      : payload.limitations?.[0] || null;
-    return null;
-  };
-
   return (
     <div className="p-8">
       <div className="max-w-7xl mx-auto">
@@ -194,28 +171,10 @@ export function InvestigationReport() {
                 <h3 className="text-sm font-medium text-neutral-600 mb-2">URL</h3>
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-neutral-400" />
-                  <code className="text-sm font-mono text-neutral-700">
+                  <code className="max-w-full break-all text-sm font-mono text-neutral-700">
                     {defangUrl(data.observation_data.url.raw)}
                   </code>
                 </div>
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-neutral-600 mb-2">Domain</h3>
-                <code className="text-sm font-mono text-neutral-700">
-                  {data.observation_data.url.domain || 'N/A'}
-                </code>
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-neutral-600 mb-2">Target Brand</h3>
-                <p className="text-sm text-neutral-700">
-                  {data.observation_data.label.ground_truth.target_brand || 'N/A'}
-                </p>
-              </div>
-              <div>
-                <h3 className="text-sm font-medium text-neutral-600 mb-2">Captured</h3>
-                <p className="text-sm text-neutral-700">
-                  {formatDate(data.observation_data.timestamps.captured_at)}
-                </p>
               </div>
               <div>
                 <h3 className="text-sm font-medium text-neutral-600 mb-2">IP Address</h3>
@@ -277,87 +236,8 @@ export function InvestigationReport() {
               <SignalChips items={(fusion?.result?.evidence_summary || []).map((item) => `${item.modality}: ${item.observed_signal}`)} empty="No modality evidence was combined." />
             </EvidencePanel>
 
-            <div className="rounded-xl border border-primary-200 bg-primary-50/70 p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-primary-800">Suggested investigator checks</p>
-              <ul className="mt-3 space-y-3 text-xs leading-5 text-neutral-700">
-                <li><strong>Compare brand and domain:</strong> confirm whether the observed registered domain is controlled by the target brand; this report does not verify ownership.</li>
-                <li><strong>Inspect credential handling:</strong> review any password form and external action shown above, then validate the captured destination.</li>
-                <li><strong>Follow graph links:</strong> check whether this capture shares a domain, IP, campaign label, or similarity edge with other observations.</li>
-                <li><strong>Account for missing artifacts:</strong> a skipped OCR or visual module means there was no usable captured input, not that the page was safe.</li>
-              </ul>
-            </div>
           </div>
         </section>
-
-        {/* Module Results */}
-        <div className="bg-white rounded-lg border border-neutral-200 mb-6">
-          <div className="px-6 py-4 border-b border-neutral-200">
-            <h2 className="text-lg font-semibold text-neutral-900">Pipeline run status</h2>
-          </div>
-          <div className="p-6">
-            {fusionClassification && (
-              <div className="mb-5 rounded-lg border border-indigo-200 bg-indigo-50 p-4">
-                <h3 className="font-medium text-indigo-950">Combined baseline assessment</h3>
-                <p className="mt-1 text-sm text-indigo-900">
-                  {fusionClassification.verdict?.replace('_', ' ') || 'Assessment available'}
-                  {typeof fusionClassification.confidence_score === 'number'
-                    ? ` · ${(fusionClassification.confidence_score * 100).toFixed(1)}% heuristic score`
-                    : ''}
-                </p>
-                <p className="mt-1 text-xs text-indigo-800">
-                  This is an uncalibrated baseline score from available URL and HTML signals, not a confirmed verdict.
-                </p>
-                {(fusion.result?.active_modalities?.length > 0) && (
-                  <p className="mt-2 text-xs text-indigo-800">
-                    Score inputs: {fusion.result.active_modalities.join(', ')}
-                  </p>
-                )}
-              </div>
-            )}
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-              {[
-                { key: 'url', label: 'URL Analysis', icon: Globe },
-                { key: 'html_nlp', label: 'HTML/NLP', icon: FileText },
-                { key: 'ocr', label: 'OCR', icon: FileText },
-                { key: 'computer_vision', label: 'Computer Vision', icon: Image },
-                { key: 'multimodal_fusion', label: 'Fusion', icon: Network },
-              ].map((module) => {
-                const result = data.module_results?.[module.key];
-                const Icon = module.icon;
-                return (
-                  <div
-                    key={module.key}
-                    className="p-4 border border-neutral-200 rounded-lg"
-                  >
-                    <div className="flex items-center gap-2 mb-2">
-                      <Icon className="w-4 h-4 text-neutral-400" />
-                      <span className="text-sm font-medium text-neutral-700">{module.label}</span>
-                    </div>
-                    <Badge variant={moduleStatusVariant(result?.status)}>
-                      {result?.status || 'Not run'}
-                    </Badge>
-                    {result?.result?.classification && (
-                      <p className="mt-2 text-xs text-neutral-600">
-                        {result.result.classification.verdict?.replace('_', ' ') || 'Classification available'}
-                        {typeof result.result.classification.confidence_score === 'number'
-                          ? ` · ${(result.result.classification.confidence_score * 100).toFixed(0)}%`
-                          : ''}
-                      </p>
-                    )}
-                    {result?.warnings?.[0]?.message && (
-                      <p className="mt-2 text-xs text-neutral-500">{result.warnings[0].message}</p>
-                    )}
-                    {describeModule(module.key, result) && (
-                      <p className="mt-2 text-xs text-neutral-600">
-                        {describeModule(module.key, result)}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
 
         {/* Related Observations */}
         <div className="bg-white rounded-lg border border-neutral-200 mb-6">
@@ -373,18 +253,18 @@ export function InvestigationReport() {
           ) : (
             <div className="divide-y divide-neutral-200">
               {data.related_observations.map((related, idx) => (
-                <div key={idx} className="px-6 py-4">
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <code className="text-sm font-mono text-neutral-600">
-                          {truncateId(related.observation_id)}
+                <div key={idx} className="px-4 py-4 sm:px-6">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <code className="break-all text-xs font-mono text-neutral-600 sm:text-sm">
+                          {truncateId(related.observation_id, 20)}
                         </code>
-                        <Badge variant="info">{related.relationship_type}</Badge>
+                        <Badge className="shrink-0" variant="info">{(related.relationship_type || 'related').replaceAll('_', ' ')}</Badge>
                       </div>
                       <p className="text-sm text-neutral-600">{related.explanation}</p>
                     </div>
-                    <div className="text-right ml-4">
+                    <div className="flex shrink-0 items-baseline gap-1.5 text-right sm:ml-4 sm:block">
                       <p className="text-sm font-medium text-neutral-900">
                         {(related.similarity_score * 100).toFixed(1)}%
                       </p>
@@ -409,44 +289,48 @@ export function InvestigationReport() {
             {/* Community */}
             <div>
               <h3 className="text-sm font-medium text-neutral-600 mb-2">Community</h3>
-              {data.graph_intelligence.community ? (
+              {graphIntelligence.community ? (
                 <div>
                   <p className="text-sm text-neutral-700">
-                    Cluster: {data.graph_intelligence.community.cluster_id}
+                    {graphIntelligence.community.cluster_size} observations · {graphIntelligence.community.edge_count} links
                   </p>
                   <p className="text-sm text-neutral-500">
-                    Size: {data.graph_intelligence.community.cluster_size}
+                    {graphIntelligence.community.algorithm} · {graphIntelligence.community.explanation}
                   </p>
                 </div>
               ) : (
-                <p className="text-sm text-neutral-500">Not available</p>
+                <p className="text-sm text-neutral-500">No scored similarity community for this observation.</p>
               )}
             </div>
             {/* Entity Ranking */}
             <div>
               <h3 className="text-sm font-medium text-neutral-600 mb-2">Entity Ranking</h3>
-              {data.graph_intelligence.entity_ranking ? (
+              {graphIntelligence.entity_ranking ? (
                 <p className="text-sm text-neutral-700">
-                  {data.graph_intelligence.entity_ranking.explanation}
+                  {graphIntelligence.entity_ranking.explanation}
                 </p>
               ) : (
-                <p className="text-sm text-neutral-500">Not available</p>
+                <p className="text-sm text-neutral-500">PageRank needs at least one scored similarity link.</p>
               )}
             </div>
             {/* Temporal */}
             <div>
               <h3 className="text-sm font-medium text-neutral-600 mb-2">Temporal Analysis</h3>
-              {data.graph_intelligence.temporal_analysis ? (
+              {graphIntelligence.temporal_analysis ? (
                 <div>
                   <p className="text-sm text-neutral-700">
-                    Bucket: {data.graph_intelligence.temporal_analysis.time_bucket}
+                    Week {graphIntelligence.temporal_analysis.time_bucket}
                   </p>
-                  <Badge variant={data.graph_intelligence.temporal_analysis.is_burst ? 'warning' : 'neutral'}>
-                    {data.graph_intelligence.temporal_analysis.is_burst ? 'Burst' : 'Normal'}
+                  <p className="mt-1 text-xs text-neutral-500">
+                    {graphIntelligence.temporal_analysis.observations_in_window} captures within ±{graphIntelligence.temporal_analysis.window_days} days
+                  </p>
+                  <Badge variant={graphIntelligence.temporal_analysis.is_burst ? 'warning' : 'neutral'}>
+                    {graphIntelligence.temporal_analysis.is_burst ? 'Burst threshold met' : 'No burst threshold met'}
                   </Badge>
+                  <p className="mt-1 text-xs text-neutral-500">{graphIntelligence.temporal_analysis.explanation}</p>
                 </div>
               ) : (
-                <p className="text-sm text-neutral-500">Not available</p>
+                <p className="text-sm text-neutral-500">No valid capture timestamp is indexed for this observation.</p>
               )}
             </div>
           </div>
@@ -481,6 +365,7 @@ export function InvestigationReport() {
                   <p>Similarity: {data.algorithm_versions.similarity}</p>
                   <p>Community Detection: {data.algorithm_versions.community_detection}</p>
                   <p>Entity Ranking: {data.algorithm_versions.entity_ranking}</p>
+                  <p>Temporal Analysis: {data.algorithm_versions.temporal_analysis || 'time_window_1.0'}</p>
                 </div>
               </div>
               <div>

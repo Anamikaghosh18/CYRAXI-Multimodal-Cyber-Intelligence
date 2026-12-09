@@ -56,6 +56,13 @@ class GraphEnrichmentMapper:
         self._driver = driver
 
     def ingest(self, request: GraphIngestRequest) -> GraphIngestResult:
+        write_transaction = getattr(self._driver, "write_transaction", None)
+        if write_transaction is None:
+            return self._ingest(request)
+        with write_transaction():
+            return self._ingest(request)
+
+    def _ingest(self, request: GraphIngestRequest) -> GraphIngestResult:
         """
         Main entry point. Ingests one observation and all its model outputs.
         Returns counts of nodes and relationships merged.

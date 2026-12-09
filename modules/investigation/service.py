@@ -16,9 +16,10 @@ from modules.dataset_adapter.reader import PhishpediaDatasetReader, parse_url_co
 from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver, GraphConnectionError
 from modules.graph_ai.candidate_generation import CandidateGenerator
 from modules.graph_ai.similarity import SimilarityScorer
+from modules.graph_ai.feature_extraction.pairwise_features import PairwiseFeatureExtractor
+from modules.graph_ai.graph_adapter.similarity_persistence import SimilarityPersistence
 from modules.graph_ai.communities import CommunityDetector
 from modules.graph_ai.ranking import EntityRanker
-from modules.graph_ai.near_duplicate.detector import NearDuplicateDetector
 from modules.graph_ai.temporal.analyzer import TemporalGraphAnalyzer
 from modules.dataset_adapter.artifacts import read_artifact, read_artifact_bytes
 from modules.dataset_adapter.s3_artifacts import S3ArtifactStore, load_project_env
@@ -48,16 +49,16 @@ class InvestigationService:
             raise ValueError("CYRAXI_ARTIFACT_STORAGE must be either 'zip' or 's3'.")
         self.reader = PhishpediaDatasetReader(archive_path=archive_path)
         self.neo4j_driver = neo4j_driver or Neo4jDriver()
+        self.similarity_persistence = (
+            SimilarityPersistence(self.neo4j_driver)
+            if neo4j_driver is not None else None
+        )
         self._artifact_archive = None
         self._artifact_source = S3ArtifactStore() if self.artifact_storage == "s3" else archive_path
 
         # Graph AI components
         self.candidate_generator = CandidateGenerator()
         self.similarity_scorer = SimilarityScorer()
-        self.community_detector = CommunityDetector()
-        self.entity_ranker = EntityRanker()
-        self.near_duplicate_detector = NearDuplicateDetector()
-        self.temporal_analyzer = TemporalGraphAnalyzer()
 
     def _generate_investigation_id(self, observation_id: str) -> str:
         """Generate stable investigation ID."""
@@ -81,17 +82,11 @@ class InvestigationService:
 
     def _get_observation_by_id(self, obs_id: str) -> Optional[Dict]:
         """Retrieve observation by ID from archive."""
-        for obs in self.reader.stream_observations(limit=100000, offset=0):
-            if obs.get("observation_id") == obs_id:
-                return obs
-        return None
+        return self.reader.get_observation_by_id(obs_id)
 
     def _get_observation_by_url(self, url: str) -> Optional[Dict]:
         """Retrieve observation by URL from archive."""
-        for obs in self.reader.stream_observations(limit=100000, offset=0):
-            if obs.get("url", {}).get("raw") == url:
-                return obs
-        return None
+        return self.reader.get_observation_by_url(url)
 
     @staticmethod
     def _archive_summary(observation: Dict[str, Any]) -> Dict[str, Any]:
@@ -165,7 +160,7 @@ class InvestigationService:
             OPTIONAL MATCH (o)-[:STORED_AS]->(capture:WebPageCapture)
         """
         where = """
-            WHERE $search = '' OR any(value IN [o.observation_id, o.source_record_id, toString(properties(u)), d.name, b.name]
+            WHERE $search = '' OR any(value IN [o.observation_id, o.source_record_id, u.raw_url, u.url, d.name, b.name]
                 WHERE value IS NOT NULL AND toLower(toString(value)) CONTAINS toLower($search))
         """
         count_rows = self.neo4j_driver.run_read(
@@ -327,10 +322,105 @@ class InvestigationService:
                 "relationships_merged": graph_result.relationships_merged,
                 "warnings": graph_result.warnings,
             }
+            if self.similarity_persistence is not None:
+                results["graph_persistence"]["similarities_created"] = (
+                    self._persist_candidate_similarities(observation)
+                )
         except Exception as exc:
             results["graph_persistence"] = {
                 "status": "error", "warnings": [f"Graph analysis persistence failed: {type(exc).__name__}: {exc}"]}
         return results
+
+    def _persist_candidate_similarities(self, observation: Dict[str, Any]) -> int:
+        """Score and persist existing graph observations sharing indexed entities."""
+        observation_id = observation["observation_id"]
+        url = observation.get("url") or {}
+        network = observation.get("network") or {}
+        label = (observation.get("label") or {}).get("ground_truth") or {}
+        source = observation.get("source") or {}
+        current = {
+            "url": url.get("raw", ""),
+            "host": url.get("host", ""),
+            "domain": url.get("domain", ""),
+            "ip": network.get("ip", ""),
+            "asn": network.get("asn", ""),
+            "country_code": network.get("country_code", ""),
+            "brand": label.get("target_brand", ""),
+            "family_id": source.get("family_id", ""),
+        }
+        if not any(current[key] for key in ("domain", "ip", "brand")):
+            return 0
+
+        candidate_rows = self.neo4j_driver.run_read(
+            """
+            MATCH (candidate:Observation)
+            WHERE candidate.observation_id <> $observation_id
+            OPTIONAL MATCH (candidate)-[:CAPTURED_URL]->(candidate_url:URL)
+            OPTIONAL MATCH (candidate_url)-[:HOSTED_ON]->(candidate_domain:Domain)
+            OPTIONAL MATCH (candidate_domain)-[:RESOLVED_TO]->(candidate_ip:IPAddress)
+            OPTIONAL MATCH (candidate_ip)-[:ANNOUNCED_BY]->(candidate_asn:AutonomousSystem)
+            OPTIONAL MATCH (candidate)-[:TARGETS_BRAND]->(candidate_brand:Brand)
+            OPTIONAL MATCH (candidate)-[:SUSPECTED_CAMPAIGN_MEMBER]->(campaign:CampaignCandidate)
+              WITH candidate, candidate_url, candidate_domain, candidate_ip,
+                  candidate_asn, candidate_brand, campaign
+            WHERE ($domain <> '' AND candidate_domain.name = $domain)
+               OR ($ip <> '' AND candidate_ip.ip = $ip)
+               OR ($brand <> '' AND candidate_brand.name = $brand)
+            RETURN DISTINCT candidate.observation_id AS observation_id,
+                coalesce(candidate_url.raw_url, properties(candidate_url).url, '') AS url,
+                candidate_domain.name AS domain,
+                candidate_ip.ip AS ip,
+                candidate_ip.country_code AS country_code,
+                candidate_asn.asn AS asn,
+                candidate_brand.name AS brand,
+                campaign.family_id AS family_id
+            ORDER BY observation_id
+            LIMIT $limit
+            """,
+            {
+                "observation_id": observation_id,
+                "domain": current["domain"],
+                "ip": current["ip"],
+                "brand": current["brand"],
+                "limit": 100,
+            },
+        )
+        if not candidate_rows:
+            return 0
+
+        candidate_generator = CandidateGenerator(max_candidates_per_obs=100)
+        candidate_generator.add_observation(observation_id, current)
+        feature_extractor = PairwiseFeatureExtractor()
+        feature_extractor.cache_observation(observation_id, current)
+        for row in candidate_rows:
+            candidate_id = row.get("observation_id")
+            if not candidate_id:
+                continue
+            candidate_data = {key: row.get(key) or "" for key in current}
+            candidate_generator.add_observation(candidate_id, candidate_data)
+            feature_extractor.cache_observation(candidate_id, candidate_data)
+
+        min_score = self.similarity_scorer.config.get("thresholds", {}).get("candidate", 0.3)
+        similarities = []
+        for left_id, right_id, _ in candidate_generator.generate_candidates(observation_id):
+            pair_left_id, pair_right_id = sorted((left_id, right_id))
+            features = feature_extractor.extract_features(pair_left_id, pair_right_id)
+            result = self.similarity_scorer.compute_similarity(
+                pair_left_id,
+                pair_right_id,
+                features,
+                feature_extractor.observation_cache.get(pair_left_id),
+                feature_extractor.observation_cache.get(pair_right_id),
+            )
+            if result["similarity_score"] >= min_score:
+                similarities.append(result)
+
+        if similarities:
+            return self.similarity_persistence.batch_persist_similarities(
+                similarities,
+                run_id=f"investigation_{observation_id}",
+            )
+        return 0
 
     def _retrieve_related_observations(
         self,
@@ -350,7 +440,9 @@ class InvestigationService:
             RETURN related.observation_id as obs_id,
                    r.similarity_score as score,
                    coalesce(r.explanation, '') as explanation,
-                   coalesce(r.contributing_features_json, r.feature_contributions, '') as features
+                   coalesce(properties(r).contributing_features_json,
+                            properties(r).contributing_features,
+                            properties(r).feature_contributions, '') as features
             ORDER BY r.similarity_score DESC
             LIMIT $limit
             """
@@ -436,77 +528,159 @@ class InvestigationService:
         feature_names = [f for f, v in top_features]
         return f"Similar due to: {', '.join(feature_names)}"
 
-    def _retrieve_community_info(self, obs_id: str) -> Optional[Dict]:
-        """Retrieve community/cluster information for observation."""
+    def _retrieve_community_info(
+        self,
+        obs_id: str,
+        related_observations: Optional[List[Dict]] = None,
+    ) -> Optional[Dict]:
+        """Detect the observation's community in its similarity neighborhood."""
+        related = (
+            related_observations
+            if related_observations is not None
+            else self._retrieve_related_observations(obs_id, limit=100)
+        )
+        if not related:
+            return None
+
+        detector = CommunityDetector()
+        similarities = [
+            {
+                "observation_id_1": obs_id,
+                "observation_id_2": item["observation_id"],
+                "similarity_score": float(item.get("similarity_score") or 0.0),
+            }
+            for item in related
+            if item.get("observation_id")
+        ]
+        graph = detector.build_similarity_graph(similarities, min_weight=0.3)
+        partition = detector.detect_communities()
+        community_id = partition.get(obs_id)
+        if community_id is None:
+            return None
+
+        members = sorted(
+            member_id for member_id, member_community in partition.items()
+            if member_community == community_id
+        )
+        if len(members) < 2:
+            return None
+
+        cluster_id = f"similarity-{members[0]}"
+        return {
+            "cluster_id": cluster_id,
+            "cluster_size": len(members),
+            "member_observation_ids": members,
+            "edge_count": graph.subgraph(members).number_of_edges(),
+            "algorithm": "louvain" if detector.use_louvain else "connected_components",
+            "explanation": (
+                f"Similarity community with {len(members)} observations and "
+                f"{graph.subgraph(members).number_of_edges()} scored links"
+            ),
+        }
+
+
+    def _retrieve_entity_ranking(
+        self,
+        obs_id: str,
+        related_observations: Optional[List[Dict]] = None,
+    ) -> Optional[Dict]:
+        """Compute PageRank within the observation's known similarity neighborhood."""
+        related = (
+            related_observations
+            if related_observations is not None
+            else self._retrieve_related_observations(obs_id, limit=100)
+        )
+        if not related:
+            return None
+
+        ranker = EntityRanker()
+        ranker.graph.add_node(obs_id)
+        for item in related:
+            neighbor_id = item.get("observation_id")
+            if neighbor_id:
+                ranker.graph.add_edge(
+                    obs_id,
+                    neighbor_id,
+                    weight=max(float(item.get("similarity_score") or 0.0), 0.001),
+                )
+
+        ranking = ranker.rank_entities(method="pagerank", top_k=ranker.graph.number_of_nodes())
+        target = next((item for item in ranking if item["entity_id"] == obs_id), None)
+        if target is None:
+            return None
+        population = len(ranking)
+        return {
+            "observation_rank": target["score"],
+            "rank": target["rank"],
+            "population_size": population,
+            "degree": ranker.graph.degree(obs_id),
+            "explanation": (
+                f"PageRank score: {target['score']:.4f} "
+                f"(rank #{target['rank']} of {population}; "
+                f"{ranker.graph.degree(obs_id)} similarity links)"
+            ),
+        }
+
+
+    def _retrieve_temporal_info(self, obs_id: str, window_days: int = 7) -> Optional[Dict]:
+        """Analyze captures near this observation using stored capture timestamps."""
         try:
-            query = """
-            MATCH (o:Observation {observation_id: $obs_id})
-            RETURN o.cluster_id as cluster_id, o.cluster_size as cluster_size
-            """
+            rows = self.neo4j_driver.run_read(
+                """
+                MATCH (root:Observation {observation_id: $obs_id})
+                WHERE root.captured_at IS NOT NULL
+                WITH datetime(root.captured_at) AS root_time
+                MATCH (candidate:Observation)
+                WHERE candidate.captured_at IS NOT NULL
+                  AND datetime(candidate.captured_at) >= root_time - duration({days: $window_days})
+                  AND datetime(candidate.captured_at) <= root_time + duration({days: $window_days})
+                RETURN candidate.observation_id AS observation_id,
+                       candidate.captured_at AS captured_at,
+                       candidate.ground_truth_label AS ground_truth_label
+                ORDER BY captured_at
+                LIMIT $limit
+                """,
+                {"obs_id": obs_id, "window_days": window_days, "limit": 1000},
+            )
+            if not rows:
+                return None
 
-            response = self.neo4j_driver.run_read(query, {"obs_id": obs_id})
+            analyzer = TemporalGraphAnalyzer()
+            for row in rows:
+                candidate_id = row.get("observation_id")
+                captured_at = row.get("captured_at")
+                if not candidate_id or not captured_at:
+                    continue
+                analyzer.add_observation(candidate_id, captured_at)
 
-            if response and len(response) > 0:
-                record = response[0]
-                cluster_id = record.get("cluster_id")
-                cluster_size = record.get("cluster_size")
-                if cluster_id:
-                    return {
-                        "cluster_id": cluster_id,
-                        "cluster_size": cluster_size,
-                        "explanation": f"Part of cluster {cluster_id} with {cluster_size} observations",
-                    }
+            if not analyzer.observations_by_time:
+                return None
+            stats = analyzer.get_statistics()
+            target_timestamp = next(
+                (ts for candidate_id, ts in analyzer.observations_by_time if candidate_id == obs_id),
+                None,
+            )
+            if target_timestamp is None:
+                return None
+
+            target_bucket = target_timestamp.strftime("%Y-%W")
+            bursts = analyzer.detect_bursts(window_days=window_days, min_observations=5)
+            burst_buckets = {item["time_bucket"] for item in bursts}
+            nearby_count = len(analyzer.observations_by_time)
+            is_burst = target_bucket in burst_buckets
+            return {
+                "time_bucket": target_bucket,
+                "is_burst": is_burst,
+                "observations_in_window": nearby_count,
+                "window_days": window_days,
+                "time_span_days": stats.get("time_span_days", 0),
+                "explanation": (
+                    f"{nearby_count} captures within ±{window_days} days; "
+                    f"{'burst threshold met' if is_burst else 'no burst threshold met'}"
+                ),
+            }
         except Exception:
-            pass
-
-        return None
-
-    def _retrieve_entity_ranking(self, obs_id: str) -> Optional[Dict]:
-        """Retrieve entity ranking information."""
-        try:
-            query = """
-            MATCH (o:Observation {observation_id: $obs_id})
-            RETURN o.pagerank_score as pagerank, o.degree_centrality as degree, o.ranking_rank as rank, o.ranking_population_size as population
-            """
-
-            response = self.neo4j_driver.run_read(query, {"obs_id": obs_id})
-
-            if response and len(response) > 0:
-                record = response[0]
-                rank = record.get("rank")
-                pop = record.get("population")
-                rank_str = f" (Rank #{rank} of {pop})" if rank and pop else ""
-                score = record.get("pagerank", 0.0) or 0.0
-                return {
-                    "observation_rank": score,
-                    "explanation": f"PageRank score: {score:.4f}{rank_str}",
-                }
-        except Exception:
-            pass
-
-        return None
-
-    def _retrieve_temporal_info(self, obs_id: str) -> Optional[Dict]:
-        """Retrieve temporal analysis information."""
-        try:
-            query = """
-            MATCH (o:Observation {observation_id: $obs_id})
-            RETURN o.time_bucket as time_bucket, o.is_burst as is_burst
-            """
-
-            response = self.neo4j_driver.run_read(query, {"obs_id": obs_id})
-
-            if response and len(response) > 0:
-                record = response[0]
-                if record.get("time_bucket"):
-                    return {
-                        "time_bucket": record.get("time_bucket"),
-                        "is_burst": bool(record.get("is_burst", False)),
-                    }
-        except Exception:
-            pass
-
-        return None
+            return None
 
     def _build_report(
         self,
@@ -534,8 +708,8 @@ class InvestigationService:
             "module_results": module_results,
             "related_observations": related_observations,
             "graph_intelligence": {
-                "community": self._retrieve_community_info(observation_id),
-                "entity_ranking": self._retrieve_entity_ranking(observation_id),
+                "community": self._retrieve_community_info(observation_id, related_observations),
+                "entity_ranking": self._retrieve_entity_ranking(observation_id, related_observations),
                 "temporal_analysis": self._retrieve_temporal_info(observation_id),
             },
             "evidence_references": [],
@@ -545,6 +719,7 @@ class InvestigationService:
                 "similarity": "1.0.0",
                 "community_detection": "louvain_1.0",
                 "entity_ranking": "pagerank_1.0",
+                "temporal_analysis": "time_window_1.0",
             },
             "execution_metadata": execution_metadata,
         }
@@ -646,6 +821,7 @@ class InvestigationService:
         module_results = self._run_observation_analysis(observation_data)
         stage_times["run_analysis_and_persist_graph"] = (time.time() - stage_start) * 1000
 
+        warning_keys = set()
         for name in ("url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion"):
             output = module_results.get(name) or {}
             if output.get("status") in ("skipped", "error"):
@@ -653,8 +829,20 @@ class InvestigationService:
                                  "message": f"{name.replace('_', ' ')} analysis status: {output.get('status')}"})
             for item in output.get("warnings", []):
                 if isinstance(item, dict):
-                    warnings.append({"code": item.get("code", "ANALYSIS_WARNING"),
-                                     "message": item.get("message", "")})
+                    code = item.get("code", "ANALYSIS_WARNING")
+                    message = item.get("message", "")
+                    prefix, separator, remainder = message.partition(": ")
+                    normalized_message = (
+                        remainder if separator and prefix in module_results else message
+                    )
+                    warning_key = (code, item.get("artifact_ref"), normalized_message)
+                    if warning_key not in warning_keys:
+                        warning_keys.add(warning_key)
+                        warnings.append({
+                            "code": code,
+                            "message": normalized_message,
+                            "artifact_ref": item.get("artifact_ref"),
+                        })
         graph_persistence = module_results.get("graph_persistence", {})
         if graph_persistence.get("status") == "error":
             warnings.append({"code": "GRAPH_PERSISTENCE_FAILED",

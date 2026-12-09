@@ -67,6 +67,9 @@ class TestInvestigationMetricsAggregation(unittest.TestCase):
         self.assertEqual(res["identity_conflict_metrics"]["conflict_count"], 1)
         self.assertEqual(res["identity_conflict_metrics"]["conflict_rate"], 0.5)
         self.assertEqual(len(res["top_targeted_brands"]), 2)
+        self.assertEqual(res["graph_metrics"]["community_clustering_rate"], 0.5)
+        self.assertEqual(res["graph_metrics"]["temporal_analysis_rate"], 0.0)
+        self.assertEqual(res["graph_metrics"]["temporal_burst_rate"], 0.0)
         self.assertAlmostEqual(res["latency_benchmarks"]["end_to_end_pipeline"]["mean_ms"], 100.0)
 
 

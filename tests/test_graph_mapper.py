@@ -4,9 +4,11 @@ Uses a mock Neo4j driver so tests run without a live database.
 """
 
 import unittest
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from modules.graph_enrichment_mapper.domain.schemas import GraphIngestRequest
+from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver
 from modules.graph_enrichment_mapper.mapper import GraphEnrichmentMapper, _sha256, _slug
 
 
@@ -16,6 +18,12 @@ class MockNeo4jDriver:
     def __init__(self):
         self.write_calls = []
         self.query_calls = []
+        self.transaction_count = 0
+
+    @contextmanager
+    def write_transaction(self):
+        self.transaction_count += 1
+        yield
 
     def run_write(self, cypher, params=None):
         self.write_calls.append((cypher.strip(), params or {}))
@@ -108,6 +116,11 @@ class TestGraphEnrichmentMapper(unittest.TestCase):
         # Should create: Observation, URL, Domain, IP, AS, Brand, WebPageCapture, Campaign = 8 nodes
         self.assertEqual(result.nodes_merged, 8)
 
+    def test_ingest_uses_one_write_transaction(self):
+        self.mapper.ingest(self._make_request(outputs=[]))
+
+        self.assertEqual(self.driver.transaction_count, 1)
+
     def test_ingest_creates_expected_node_count_with_url_output(self):
         req = self._make_request(outputs=[SAMPLE_URL_ENVELOPE])
         result = self.mapper.ingest(req)
@@ -170,6 +183,72 @@ class TestGraphEnrichmentMapper(unittest.TestCase):
         self.assertIn("EvidenceItem", all_cypher)
         self.assertIn("SUPPORTED_BY", all_cypher)
         self.assertIn("metric_name", all_cypher)
+
+
+class RecordingTransaction:
+    def __init__(self):
+        self.queries = []
+        self.commits = 0
+        self.rollbacks = 0
+
+    def run(self, query, params):
+        self.queries.append((query, params))
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+class RecordingSession:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def __enter__(self):
+        self.owner.session_count += 1
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def begin_transaction(self):
+        self.owner.transaction = RecordingTransaction()
+        return self.owner.transaction
+
+
+class RecordingDriver:
+    def __init__(self):
+        self.session_count = 0
+        self.transaction = None
+
+    def session(self):
+        return RecordingSession(self)
+
+
+class TestNeo4jWriteTransaction(unittest.TestCase):
+    def setUp(self):
+        self.database = RecordingDriver()
+        self.driver = Neo4jDriver()
+        self.driver._driver = self.database
+
+    def test_reuses_session_for_multiple_writes(self):
+        with self.driver.write_transaction():
+            self.driver.run_write("MERGE (a)")
+            self.driver.run_write("MERGE (b)")
+
+        self.assertEqual(self.database.session_count, 1)
+        self.assertEqual(len(self.database.transaction.queries), 2)
+        self.assertEqual(self.database.transaction.commits, 1)
+
+    def test_rolls_back_on_failure(self):
+        with self.assertRaises(RuntimeError):
+            with self.driver.write_transaction():
+                self.driver.run_write("MERGE (a)")
+                raise RuntimeError("write failed")
+
+        self.assertEqual(self.database.transaction.rollbacks, 1)
+        self.assertEqual(self.database.transaction.commits, 0)
 
 
 if __name__ == "__main__":
