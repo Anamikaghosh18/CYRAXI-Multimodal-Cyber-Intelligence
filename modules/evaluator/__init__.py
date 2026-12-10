@@ -14,6 +14,7 @@ from modules.evaluator.metrics import (
     aggregate_investigation_metrics,
     MultimodalEvaluator,
 )
+from modules.evaluator.graph_discovery import compute_campaign_discovery_metrics
 
 __all__ = [
     "ClassificationMetrics",
@@ -23,6 +24,7 @@ __all__ = [
     "compute_latency_metrics",
     "compute_multimodal_metrics",
     "compute_graph_metrics",
+    "compute_campaign_discovery_metrics",
     "aggregate_investigation_metrics",
     "MultimodalEvaluator",
 ]

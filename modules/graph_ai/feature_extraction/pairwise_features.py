@@ -257,18 +257,7 @@ class PairwiseFeatureExtractor:
         if country1 and country2:
             features["network_country_match"] = 1.0 if country1 == country2 else 0.0
 
-        # Brand match (ground truth)
-        brand1 = obs1.get("brand")
-        brand2 = obs2.get("brand")
-
-        if brand1 and brand2:
-            features["brand_match"] = 1.0 if brand1 == brand2 else 0.0
-
-        # Family ID match (ground truth campaign cluster)
-        family1 = obs1.get("family_id")
-        family2 = obs2.get("family_id")
-
-        if family1 and family2:
-            features["family_id_match"] = 1.0 if family1 == family2 else 0.0
+        # Labels and target-brand annotations are intentionally excluded:
+        # using them here would leak campaign ground truth into graph scores.
 
         return features

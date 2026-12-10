@@ -132,21 +132,21 @@ class TestInvestigationService(unittest.TestCase):
         self.assertEqual(temporal["window_days"], 7)
         self.assertIn("2020-", temporal["time_bucket"])
 
-    def test_investigation_deduplicates_propagated_cv_warning(self):
+    def test_investigation_deduplicates_propagated_ocr_warning(self):
         observation_id = "obs_22222222222222222222222222222222"
         warning = {
-            "code": "W_CV_BRAND_MATCH_UNAVAILABLE",
-            "message": "Candidate crops are available; brand matching is unavailable",
+            "code": "W_OCR_EVIDENCE_AVAILABLE",
+            "message": "OCR text evidence is available",
             "artifact_ref": "data/reference_brands",
         }
         module_results = {
             "url": {"status": "success", "warnings": []},
             "html_nlp": {"status": "success", "warnings": []},
             "ocr": {"status": "success", "warnings": []},
-            "computer_vision": {"status": "partial", "warnings": [warning]},
+            "ocr": {"status": "partial", "warnings": [warning]},
             "multimodal_fusion": {
                 "status": "partial",
-                "warnings": [{**warning, "message": f"computer_vision: {warning['message']}"}],
+                "warnings": [{**warning, "message": f"ocr: {warning['message']}"}],
             },
         }
         observation = {
@@ -169,7 +169,7 @@ class TestInvestigationService(unittest.TestCase):
 
         cv_warnings = [
             item for item in report["warnings"]
-            if item["code"] == "W_CV_BRAND_MATCH_UNAVAILABLE"
+            if item["code"] == "W_OCR_EVIDENCE_AVAILABLE"
         ]
         self.assertEqual(len(cv_warnings), 1)
 

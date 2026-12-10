@@ -319,7 +319,7 @@ def compute_multimodal_metrics(
     if total == 0:
         return MultimodalMetrics()
 
-    modalities = ["url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion"]
+    modalities = ["url", "html_nlp", "ocr", "multimodal_fusion"]
     modality_counts = {m: 0 for m in modalities}
     modality_predictions: Dict[str, Dict[str, int]] = {m: {} for m in modalities}
     conflict_detected_count = 0
@@ -495,14 +495,12 @@ def aggregate_investigation_metrics(reports: Sequence[Dict[str, Any]]) -> Dict[s
         "url": [],
         "html_nlp": [],
         "ocr": [],
-        "computer_vision": [],
         "multimodal_fusion": [],
     }
     modality_success = {
         "url": 0,
         "html_nlp": 0,
         "ocr": 0,
-        "computer_vision": 0,
         "multimodal_fusion": 0,
     }
     brand_counts: Dict[str, int] = {}
@@ -628,8 +626,7 @@ class MultimodalEvaluator:
             "url": [],
             "html_nlp": [],
             "ocr": [],
-            "computer_vision": [],
-            "multimodal_fusion": [],
+                "multimodal_fusion": [],
         }
 
         # Collect latencies
@@ -771,7 +768,6 @@ class MultimodalEvaluator:
             "url": "Lexical, entropy, domain-reputation feature scoring",
             "html_nlp": "DOM forms, password inputs, external action targets",
             "ocr": "Tesseract visual text extraction and keyword spotting",
-            "computer_vision": "Logo detection and Siamese visual similarity matching",
             "multimodal_fusion": "Calibrated decision arbitration and identity conflict resolution",
         }
         for mod, cov in coverage_map.items():

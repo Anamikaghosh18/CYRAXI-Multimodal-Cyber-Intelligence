@@ -7,7 +7,7 @@ import { formatDate, formatDuration, truncateId } from '../lib/utils.js';
 import { AlertCircle, ArrowRight, ChevronLeft, ChevronRight, Loader2, Play, Search, Shuffle } from 'lucide-react';
 
 const PAGE_SIZE = 25;
-const MODULE_LABELS = { url: 'URL', html_nlp: 'HTML', ocr: 'OCR', computer_vision: 'Visual', multimodal_fusion: 'Fusion' };
+const MODULE_LABELS = { url: 'URL', html_nlp: 'HTML', ocr: 'OCR', multimodal_fusion: 'Fusion' };
 
 export function NewInvestigation() {
   const [mode, setMode] = useState('random');
@@ -58,15 +58,16 @@ export function NewInvestigation() {
   }
 
   return (
-    <div className="p-5 sm:p-8 lg:p-10">
+    <div className="px-4 py-6 sm:px-8 sm:py-9">
       <div className="mx-auto max-w-5xl space-y-6">
-        <header>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary-700">New investigation</p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl">Choose attacks to analyze</h1>
-          <p className="mt-2 text-sm text-neutral-600">Records come from Neo4j. CYRAXI checks the local archive for available evidence and runs the analysis automatically.</p>
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-[#167663]">Workspace · New analysis</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Choose records to investigate</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">Analyze saved phishing records and review clues from their web address, page content, screenshots, and graph relationships.</p></div>
+          <Link to="/demo" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">See a finished example →</Link>
         </header>
 
-        <section className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-sm sm:p-6">
+        <section className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><h2 className="font-semibold text-neutral-900">Select records</h2><p className="mt-1 text-sm text-neutral-500">Random sample is the quickest way to start.</p></div>
             <Badge variant={mode === 'random' ? 'info' : 'success'}>{mode === 'random' ? `${count} random records` : `${selectedIds.length} selected`}</Badge>

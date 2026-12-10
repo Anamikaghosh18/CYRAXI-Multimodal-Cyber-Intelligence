@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Badge } from './ui/Badge.jsx';
-import { Search } from 'lucide-react';
+import { ArrowRight, Search } from 'lucide-react';
 
 const NODE_COLORS = {
   Observation: '#b93820',
@@ -15,11 +15,36 @@ const NODE_COLORS = {
   Prediction: '#ab3e46',
   EvidenceItem: '#087c91',
 };
+const NODE_FALLBACKS = {
+  CampaignCandidate: 'Campaign group',
+  EvidenceItem: 'Evidence item',
+  ModelRun: 'Model run',
+  Observation: 'Observed page',
+  Prediction: 'Prediction',
+  WebPageCapture: 'Page capture',
+};
 
 const DETAIL_LABELS = new Set(['ModelRun', 'Prediction', 'EvidenceItem']);
 const DETAIL_RELATIONSHIPS = new Set(['EVALUATED', 'PRODUCED', 'APPLIES_TO', 'SUPPORTED_BY']);
 const NODE_WIDTH = 184;
 const NODE_HEIGHT = 58;
+const EMPTY_GRAPH_ITEMS = [];
+const RELATIONSHIP_LABELS = {
+  ANNOUNCED_BY: 'announced by',
+  CAPTURED_URL: 'captured as URL',
+  CANDIDATE_SIMILAR_TO: 'similar to',
+  EVIDENCED_BY: 'evidenced by',
+  FOUND_EVIDENCE: 'found evidence',
+  HAS_EVIDENCE: 'has evidence',
+  HOSTED_ON: 'hosted on',
+  OBSERVED_AT: 'observed at',
+  PRODUCED: 'produced',
+  RESOLVED_TO: 'resolves to',
+  STORED_AS: 'stored as capture',
+  SUPPORTED_BY: 'supported by evidence',
+  SUSPECTED_CAMPAIGN_MEMBER: 'may belong to campaign',
+  TARGETS_BRAND: 'targets brand',
+};
 
 function primaryLabel(node) {
   return node.labels?.[0] || 'Node';
@@ -27,9 +52,13 @@ function primaryLabel(node) {
 
 function nodeTitle(node) {
   const properties = node.properties || {};
-  return properties.name || properties.raw_url || properties.ip ||
-    properties.observation_id || properties.family_id || properties.model_name ||
-    properties.verdict || primaryLabel(node);
+  return properties.name || properties.raw_url || properties.ip || properties.asn ||
+    properties.model_name || properties.verdict || properties.evidence_type ||
+    NODE_FALLBACKS[primaryLabel(node)] || primaryLabel(node).replaceAll('_', ' ');
+}
+
+function relationshipLabel(type) {
+  return RELATIONSHIP_LABELS[type] || type.toLowerCase().replaceAll('_', ' ');
 }
 
 function shortValue(value, maxLength = 29) {
@@ -73,7 +102,7 @@ function graphLayout(nodes, edges, rootId) {
   const maxRows = Math.max(1, ...[...layers.values()].map((items) => items.length));
   const height = Math.max(420, 88 + maxRows * 92);
   const positions = new Map();
-  const xByLayer = [150, 490, 840];
+  const xByLayer = [112, 380, 648];
   for (const [layer, layerNodes] of layers) {
     layerNodes.forEach((node, index) => {
       positions.set(node.id, {
@@ -82,17 +111,18 @@ function graphLayout(nodes, edges, rootId) {
       });
     });
   }
-  return { positions, height, depth };
+  return { positions, height, depth, width: 760 };
 }
 
-export function ObservationGraph({ graph, observationId, isLoading, error }) {
+export function ObservationGraph({ graph, observationId, isLoading, error, initialSecondHop = true }) {
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [selectedRelationship, setSelectedRelationship] = useState('all');
   const [includeModelDetails, setIncludeModelDetails] = useState(false);
+  const [showSecondHop, setShowSecondHop] = useState(initialSecondHop);
   const [search, setSearch] = useState('');
 
-  const allNodes = graph?.nodes || [];
-  const allEdges = graph?.edges || [];
+  const allNodes = graph?.nodes || EMPTY_GRAPH_ITEMS;
+  const allEdges = graph?.edges || EMPTY_GRAPH_ITEMS;
   const root = allNodes.find((node) => node.properties?.observation_id === observationId) || allNodes[0];
   const relationshipTypes = useMemo(
     () => [...new Set(allEdges
@@ -113,9 +143,10 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
 
     const reachable = new Set(root ? [root.id] : []);
     const queue = root ? [{ id: root.id, depth: 0 }] : [];
+    const maxDepth = showSecondHop ? 2 : 1;
     for (let cursor = 0; cursor < queue.length; cursor += 1) {
       const current = queue[cursor];
-      if (current.depth >= 2) continue;
+      if (current.depth >= maxDepth) continue;
       for (const neighbor of adjacency.get(current.id) || []) {
         if (reachable.has(neighbor)) continue;
         reachable.add(neighbor);
@@ -136,14 +167,18 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
       visibleIds.has(edge.source) && visibleIds.has(edge.target)
     ));
     return { nodes: visibleNodes, edges: visibleEdges };
-  }, [allNodes, allEdges, root, selectedRelationship, includeModelDetails, search]);
+  }, [allNodes, allEdges, root, selectedRelationship, includeModelDetails, showSecondHop, search]);
 
   const layout = useMemo(
     () => graphLayout(filtered.nodes, filtered.edges, root?.id),
     [filtered.nodes, filtered.edges, root],
   );
   const selected = filtered.nodes.find((node) => node.id === selectedNodeId) || root;
+  const nodeById = new Map(filtered.nodes.map((node) => [node.id, node]));
   const rootLabel = root ? nodeTitle(root) : '';
+  const layerHeadings = showSecondHop
+    ? ['OBSERVATION', 'DIRECT CONNECTIONS', 'SECOND-HOP ENTITIES']
+    : ['OBSERVATION', 'DIRECT CONNECTIONS'];
 
   return (
     <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
@@ -165,6 +200,15 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
                 className="h-4 w-4 accent-primary-700"
               />
               Include model/evidence lineage
+            </label>
+            <label className="flex items-center gap-2 text-xs text-neutral-700">
+              <input
+                type="checkbox"
+                checked={showSecondHop}
+                onChange={(event) => setShowSecondHop(event.target.checked)}
+                className="h-4 w-4 accent-primary-700"
+              />
+              Show second-hop connections
             </label>
             <label className="relative block">
               <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-neutral-400" />
@@ -203,18 +247,23 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
       ) : filtered.nodes.length === 0 ? (
         <div className="p-10 text-center text-sm text-neutral-500">No nodes match the current filters.</div>
       ) : (
-        <div className="grid xl:grid-cols-[minmax(0,1fr)_260px]">
-          <div className="overflow-auto bg-[#f7f9fc]">
+        <div className="grid 2xl:grid-cols-[minmax(0,1fr)_260px]">
+          <div className="max-h-[720px] overflow-auto bg-[#f7f9fc] hidden min-[1200px]:block">
             <svg
-              viewBox={`0 0 1010 ${layout.height}`}
-              className="min-h-[420px] min-w-[760px] w-full"
-              style={{ height: `${Math.min(layout.height, 980)}px` }}
+              viewBox={`0 0 ${layout.width} ${layout.height}`}
+              className="min-w-[760px] w-full"
+              style={{ height: `${layout.height}px` }}
               role="img"
               aria-label="Filtered graph of entities and relationships connected to this observation"
             >
-              {[150, 490, 840].map((x, index) => (
+              <defs>
+                <marker id="graph-link-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
+                  <path d="M 0 0 L 7 3.5 L 0 7 z" fill="#8b9aaa" />
+                </marker>
+              </defs>
+              {[112, 380, 648].slice(0, layerHeadings.length).map((x, index) => (
                 <text key={x} x={x} y="24" textAnchor="middle" fill="#718096" fontSize="10" fontWeight="700">
-                  {['OBSERVATION', 'DIRECT CONNECTIONS', 'SECOND-HOP ENTITIES'][index]}
+                  {layerHeadings[index]}
                 </text>
               ))}
               {filtered.edges.map((edge) => {
@@ -235,7 +284,20 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
                       stroke={active ? '#147d78' : '#bac5d1'}
                       strokeWidth={active ? 2.5 : 1.4}
                       opacity={active || !selectedNodeId ? 0.9 : 0.25}
+                      markerEnd="url(#graph-link-arrow)"
                     />
+                    <rect
+                      x={controlX - Math.min(94, Math.max(36, relationshipLabel(edge.type).length * 3.1 + 9))}
+                      y={(source.y + target.y) / 2 - 9}
+                      width={Math.min(188, Math.max(72, relationshipLabel(edge.type).length * 6.2 + 18))}
+                      height="18"
+                      rx="9"
+                      fill="#fff"
+                      stroke="#d7e0e8"
+                    />
+                    <text x={controlX} y={(source.y + target.y) / 2 + 3} textAnchor="middle" fill="#526273" fontSize="9" fontWeight="600">
+                      {relationshipLabel(edge.type)}
+                    </text>
                   </g>
                 );
               })}
@@ -279,16 +341,32 @@ export function ObservationGraph({ graph, observationId, isLoading, error }) {
               })}
             </svg>
           </div>
-          <aside className="border-t border-neutral-200 p-4 xl:border-l xl:border-t-0">
+          <div className="divide-y divide-slate-200 bg-slate-50 min-[1200px]:hidden">
+            {filtered.edges.map((edge) => {
+              const source = nodeById.get(edge.source);
+              const target = nodeById.get(edge.target);
+              if (!source || !target) return null;
+              return (
+                <article key={edge.id} className="px-4 py-3">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">From</p>
+                  <p className="mt-0.5 break-words text-sm font-medium text-slate-900">{primaryLabel(source).replaceAll('_', ' ')} · {nodeTitle(source)}</p>
+                  <p className="my-2 flex items-center gap-2 text-xs font-semibold text-teal-800"><ArrowRight className="h-3.5 w-3.5 shrink-0" /><span className="rounded-full border border-teal-200 bg-white px-2.5 py-1">{relationshipLabel(edge.type)}</span><ArrowRight className="h-3.5 w-3.5 shrink-0" /></p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">To</p>
+                  <p className="mt-0.5 break-words text-sm font-medium text-slate-900">{primaryLabel(target).replaceAll('_', ' ')} · {nodeTitle(target)}</p>
+                </article>
+              );
+            })}
+          </div>
+          <aside className="border-t border-neutral-200 p-4 2xl:border-l 2xl:border-t-0">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Selected entity</h3>
             {selected ? (
               <>
                 <div className="mt-2"><Badge variant="info">{selected.labels?.join(' · ') || 'Node'}</Badge></div>
                 <p className="mt-2 break-all text-sm font-semibold text-neutral-900">{nodeTitle(selected)}</p>
                 <dl className="mt-4 max-h-[360px] space-y-3 overflow-auto">
-                  {Object.entries(selected.properties || {}).filter(([, value]) => value != null && value !== '').slice(0, 10).map(([key, value]) => (
+                  {Object.entries(selected.properties || {}).filter(([key, value]) => !key.endsWith('_id') && !key.endsWith('_hash') && value != null && value !== '').slice(0, 10).map(([key, value]) => (
                     <div key={key}>
-                      <dt className="text-[10px] uppercase tracking-wide text-neutral-400">{key.replaceAll('_', ' ')}</dt>
+                      <dt className="text-[10px] uppercase tracking-wide text-neutral-400">{key === 'captured_at' ? 'Observed at' : key.replaceAll('_', ' ')}</dt>
                       <dd className="mt-0.5 break-all text-xs text-neutral-700">{typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd>
                     </div>
                   ))}

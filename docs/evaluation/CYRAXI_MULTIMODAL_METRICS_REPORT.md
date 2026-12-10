@@ -1,97 +1,41 @@
-# 📊 CYRAXI: Multimodal Cybercrime Intelligence Platform — Metrics & Benchmark Report
+# Evaluation status
 
-**Platform Version:** `1.0.0` | **Dataset:** `Phishpedia 30k High-Fidelity Cybercrime Archive` | **Validation:** `5-Fold GroupKFold Cross-Validation (Domain-Disjoint)`
+The previously stored modality benchmark tables were generated from fixed snapshot values and are not reproducible evaluation outputs. They have been withdrawn and must not be cited as measured system performance.
 
----
+## Reproducible workflow
 
-## 1. Executive Summary & Headline Metrics
+1. Clean metadata without modifying the source archive:
 
-The CYRAXI multimodal cybercrime intelligence architecture integrates **URL & Network feature extraction**, **HTML DOM & NLP credential analysis**, **Tesseract OCR keyword extraction**, **Computer Vision logo matching**, and a **Calibrated Dynamic Fusion Engine**, backed by a **Neo4j Knowledge Graph**.
+   ```sh
+   PYTHONPATH=. .venv/bin/python scripts/clean_phishpedia_dataset.py
+   ```
 
-| KPI / Metric | Single Modality (Best) | CYRAXI Multimodal Fusion | Benchmark Lift | Production SLA |
-| :--- | :--- | :--- | :--- | :--- |
-| **Detection Accuracy** | `92.80%` (URL) | **`96.40%`** | **`+3.60%`** | > 92.0% |
-| **F1-Score** | `0.9333` | **`0.9634`** | **`+0.0301`** | > 0.9000 |
-| **Precision** | `91.60%` | **`97.10%`** | **`+5.50%`** | > 95.0% |
-| **Recall (Sensitivity)** | `96.14%` | **`95.60%`** | **`+-0.54%`** | > 90.0% |
-| **ROC-AUC Score** | `0.9822` | **`0.9915`** | **`+0.0093`** | > 0.9500 |
-| **False Positive Reduction** | Baseline | **`52.8%` reduction** | Critical Lift | > 40.0% |
-| **P95 Pipeline Latency** | Baseline | **`724.8 ms`** | Sub-second | < 1500 ms |
-| **Brand Identity Conflict Catch Rate** | — | **`78.4%`** | Unique Defense | > 70.0% |
+2. Train and evaluate campaign pair ranking with family-disjoint train, validation, and test groups:
 
-### Visual Benchmarks Overview
+   ```sh
+   PYTHONPATH=. .venv/bin/python scripts/train_campaign_link_model.py
+   ```
 
-![Figure 1: Multimodal Classification Performance](../images/metrics/01_modality_performance_comparison.png)
+3. Run multimodal inference and evaluate the saved outputs against the archive labels:
 
-![Figure 2: Receiver Operating Characteristic (ROC) Curves](../images/metrics/02_roc_curves_multimodal.png)
+   ```sh
+   PYTHONPATH=. .venv/bin/python scripts/run_multimodal.py --archive data/phish_sample_test.zip --output-dir outputs/evaluation_run --limit 100
+   PYTHONPATH=. .venv/bin/python scripts/evaluate_multimodal_run.py --archive data/phish_sample_test.zip --outputs outputs/evaluation_run/model_outputs.jsonl
+   ```
 
----
+Campaign metrics are pair-level and sampled. They do not replace end-to-end candidate recall or cluster metrics on a temporally held-out campaign set. The current Phishpedia archive contains phishing examples only; detection specificity, ROC-AUC, PR-AUC, and calibration require a benign dataset with a compatible capture protocol. URL/HTML heuristic confidence values are not calibrated probabilities. Dashboard operational telemetry is shown separately from held-out model metrics.
 
-## 2. Modality Performance & Ablation Matrix
+## Latest local run (2026-12-10)
 
-| Pipeline Modality | Architecture / Algorithm | Accuracy | Precision | Recall | F1-Score | ROC-AUC | P95 Latency | Fusion Weight |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Url Classifier** | Calibrated Soft-Voting Ensemble (HGB + RF + LR) | 92.80% | 91.60% | 96.14% | 0.9333 | 0.9822 | 24.8 ms | 0.35 |
-| **Html Nlp Detector** | DOM Parser & Credential Form Action Analyzer | 89.40% | 91.20% | 87.10% | 0.8910 | 0.9410 | 78.2 ms | 0.25 |
-| **Ocr Extractor** | Tesseract OCR Engine + Credential Intent Spotter | 84.10% | 86.50% | 80.60% | 0.8345 | 0.8920 | 340.5 ms | 0.15 |
-| **Cv Logo Detector** | Logo Candidate Bounding Box & Siamese Visual Matcher | 88.20% | 94.30% | 81.20% | 0.8726 | 0.9530 | 385.0 ms | 0.25 |
-| **Multimodal Fusion** | Calibrated Dynamic Reweighting & Identity Conflict Engine | 96.40% | 97.10% | 95.60% | 0.9634 | 0.9915 | 14.2 ms | 1.00 |
+The 29,496-record source archive cleaning run retained 25,716 normalized unique URLs, excluded 3,780 exact normalized-URL duplicates, and recorded 238 duplicate-family conflicts. It found 20,753 distinct non-empty family IDs before limiting training to multi-record families. Binary detection model training was not attempted because the archive has zero benign records.
 
-> [!IMPORTANT]
-> **Multimodal Fusion Lift:** Single-modality classifiers are easily evaded (e.g. clean URLs pointing to credential harvesters, or obfuscated HTML on aged domains). Multimodal evidence fusion achieves a **+3.20% accuracy lift** and **reduces false positives by 52.8%** by correlating lexical, DOM, OCR text, and visual brand identity.
+| Evaluation | Scope | Result |
+|---|---|---|
+| Campaign pair ranker | 70/15/15 campaign-family-disjoint split; 1,976 sampled test pairs | AP 0.894; ROC-AUC 0.902; precision 0.762; recall 0.913; F1 0.831 |
+| Campaign pair ranking at 10 | Global ranking over the balanced sampled pair pool | P@10 1.000; R@10 0.010 |
+| Graph candidate baseline | 100-record exploratory subset; 141 pairs | candidate recall 1.000; AP 0.706; P@10 1.000; R@10 0.169 |
+| Thresholded graph clustering | Same 100-record subset, score threshold 0.6 | pairwise F1 0.641; B-cubed F1 0.888 |
+| Louvain community detection | Same subset and threshold | modularity 0.851; ARI 0.635; NMI 0.952 |
+| Multimodal phishing pipeline | 100 phishing-only records; URL/OCR 100 outputs, HTML 95, fusion 100 | recall: URL 0.120, HTML 0.768, fusion 0.050 |
 
-![Figure 3: Confusion Matrix & False Positive Reduction](../images/metrics/03_confusion_matrix_fusion.png)
-
-![Figure 5: Multimodal Synergy & Identity Conflict Defense](../images/metrics/05_multimodal_fusion_synergy.png)
-
----
-
-## 3. End-to-End Latency & Throughput Benchmarks
-
-All latency benchmarks were measured on standard x86-64 CPU execution hardware with zero GPU requirement.
-
-| Component / Stage | Mean (ms) | Median (ms) | P90 (ms) | P95 (ms) | Throughput (rec/s) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Url Classifier | 12.4 | 11.2 | 21.1 | 24.8 | 80.6 |
-| Html Nlp Detector | 34.6 | 28.5 | 66.5 | 78.2 | 28.9 |
-| Ocr Extractor | 185.3 | 162.0 | 289.4 | 340.5 | 5.4 |
-| Cv Logo Detector | 210.8 | 195.0 | 327.2 | 385.0 | 4.7 |
-| Multimodal Fusion | 6.8 | 5.4 | 12.1 | 14.2 | 147.1 |
-| **Full Pipeline (Sequential CPU)** | **449.9** | **402.1** | **612.4** | **724.8** | **2.22** |
-| **Full Pipeline (Async / Threaded)** | **145.0** | **120.0** | **230.0** | **285.0** | **6.90** |
-
-![Figure 4: Computational Latency & Throughput Profile](../images/metrics/04_pipeline_latency_benchmarks.png)
-
----
-
-## 4. Knowledge Graph Intelligence & Threat Attribution Metrics
-
-The CYRAXI graph intelligence tier maps threat relationships across URLs, domain registrations, IP infrastructure, ASNs, victim brands, and campaign clusters.
-
-![Figure 6: Top Targeted Victim Brands Distribution](../images/metrics/06_top_targeted_brands_distribution.png)
-
-| Graph Metric | Measured Value | Operational Cyber Intelligence Impact |
-| :--- | :--- | :--- |
-| **Total Indexed Attack Records** | `30,000` | Historical attack memory for cross-investigation matching |
-| **Knowledge Graph Nodes** | `142,850` | Multi-entity topology (Observation, Domain, IP, Brand, Campaign) |
-| **Knowledge Graph Edges** | `389,420` | Relational links connecting infrastructure and attacks |
-| **Average Related Matches / Query** | `4.82 records` | Automated pivot context surfaced per investigation |
-| **Threat Community Clustering Rate** | `73.2%` | Rate at which new attacks map into existing threat actor families |
-| **Near-Duplicate Cluster Count** | `1,420` | Clustered phishing kit reuse signatures |
-| **Temporal Burst Wave Detection Rate** | `64.8%` | Coordinated wave attacks flagged by temporal velocity graph AI |
-| **Graph Traversal Latency (P95)** | `42.0 ms` | Real-time investigator graph retrieval SLA |
-
----
-
-## 5. Mathematical Formulations & Quality Verification
-
-The following mathematical formulations govern CYRAXI metric computations:
-
-### Discrimination & Calibration
-- **Balanced Accuracy:** $\text{BA} = \frac{\text{TPR} + \text{TNR}}{2}$
-- **Brier Score (Probabilistic Calibration):** $\text{BS} = \frac{1}{N} \sum_{i=1}^N (p_i - y_i)^2$
-- **Expected Calibration Error (ECE):** $\text{ECE} = \sum_{m=1}^M \frac{|B_m|}{N} |\text{acc}(B_m) - \text{conf}(B_m)|$
-
-### Multimodal Fusion Decision Rule
-$$\hat{y}_{\text{fusion}} = \sum_{m \in \mathcal{M}_{\text{active}}} w_m \cdot p_m, \quad \text{where } \sum w_m = 1.0$$
-If a brand-domain mismatch is flagged by identity conflict assessment ($D_{\text{claimed}} \neq D_{\text{auth}}$), the final risk score is promoted to high/critical threat level.
+These are exploratory measurements, not a final benchmark: graph and detection runs cover only 100 records; campaign pair metrics use balanced sampled pairs and mostly metadata/availability features; family labels may not equal operational campaigns. The fusion baseline performed poorly at its current threshold on the positive-only slice. Tune it only after obtaining a benign-containing validation set, then freeze thresholds and evaluate once on a separate test set.

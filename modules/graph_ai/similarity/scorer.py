@@ -44,12 +44,8 @@ class SimilarityScorer:
                 "network_ip_match": 0.7,
                 "network_asn_match": 0.5,
                 "network_country_match": 0.3,
-                "brand_match": 0.2,  # Low weight because popular brands produce many false positives
-                "family_id_match": 0.0,  # Exclude from scoring (ground truth)
             },
-            "hard_constraints": {
-                "different_brand_max_score": 0.5,  # Max score if brands differ
-            },
+            "hard_constraints": {},
             "thresholds": {
                 "candidate": 0.3,
                 "review": 0.6,
@@ -176,15 +172,6 @@ class SimilarityScorer:
         or None if no constraint applies.
         """
         constraints = self.config.get("hard_constraints", {})
-
-        # Different brands constraint
-        brand1 = obs_data_1.get("brand")
-        brand2 = obs_data_2.get("brand")
-
-        if brand1 and brand2 and brand1 != brand2:
-            max_score = constraints.get("different_brand_max_score")
-            if max_score is not None:
-                return max_score
 
         return None
 

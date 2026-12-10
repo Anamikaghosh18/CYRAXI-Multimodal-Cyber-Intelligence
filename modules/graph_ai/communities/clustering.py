@@ -3,19 +3,19 @@ Community Detection using Python Graph Libraries
 Implements Louvain clustering for observation similarity graphs.
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 import networkx as nx
-from datetime import datetime, timezone
 
 
 class CommunityDetector:
     """
     Detects communities in observation similarity graphs using Louvain algorithm.
 
-    Uses networkx for graph operations and python-louvain for clustering.
+    Uses NetworkX's deterministic Louvain implementation, with greedy modularity
+    as a fallback. Ground-truth campaign labels are never used to build clusters.
     """
 
-    def __init__(self, use_louvain: bool = True):
+    def __init__(self, use_louvain: bool = True, seed: int = 0):
         """
         Initialize community detector.
 
@@ -23,7 +23,10 @@ class CommunityDetector:
             use_louvain: Use Louvain algorithm (requires python-louvain)
         """
         self.use_louvain = use_louvain
+        self.seed = seed
         self.graph = nx.Graph()
+        self.modularity = 0.0
+        self.algorithm = "not_run"
 
     def build_similarity_graph(
         self,
@@ -45,9 +48,12 @@ class CommunityDetector:
         for sim in similarities:
             obs1 = sim["observation_id_1"]
             obs2 = sim["observation_id_2"]
-            weight = sim["similarity_score"]
+            try:
+                weight = float(sim["similarity_score"])
+            except (KeyError, TypeError, ValueError):
+                continue
 
-            if weight >= min_weight:
+            if obs1 and obs2 and obs1 != obs2 and weight >= min_weight:
                 self.graph.add_edge(obs1, obs2, weight=weight)
 
         return self.graph
@@ -57,32 +63,40 @@ class CommunityDetector:
         Detect communities using Louvain algorithm.
 
         Args:
-            resolution: Resolution parameter for Louvain (higher = fewer communities)
+            resolution: Louvain resolution parameter (higher tends to split communities)
 
         Returns:
             Dictionary mapping observation_id to community_id
         """
         if self.graph.number_of_nodes() == 0:
+            self.algorithm = "not_run"
             return {}
+        if self.graph.number_of_edges() == 0:
+            self.modularity = 0.0
+            self.algorithm = "singleton_partition"
+            return {node: index for index, node in enumerate(sorted(self.graph.nodes, key=str))}
 
-        if self.use_louvain:
-            try:
-                import community as community_louvain
-                return community_louvain.best_partition(
-                    self.graph,
-                    resolution=resolution,
-                    random_state=0,
-                )
-            except ImportError:
-                pass
-        return self._connected_components_fallback()
-
-    def _connected_components_fallback(self) -> Dict[str, int]:
-        """Fallback to connected components if Louvain unavailable."""
-        partition = {}
-        for i, component in enumerate(nx.connected_components(self.graph)):
-            for node in component:
-                partition[node] = i
+        if self.use_louvain and hasattr(nx.community, "louvain_communities"):
+            communities = nx.community.louvain_communities(
+                self.graph, weight="weight", resolution=resolution, seed=self.seed
+            )
+            self.algorithm = "networkx_louvain"
+        else:
+            communities = list(nx.community.greedy_modularity_communities(
+                self.graph, weight="weight", resolution=resolution
+            ))
+            self.algorithm = "greedy_modularity"
+        # Canonical IDs make output repeatable even if the library returns a
+        # different community-list order.
+        ordered = sorted((sorted(group, key=str) for group in communities),
+                         key=lambda group: (-len(group), str(group[0])))
+        partition = {node: index for index, group in enumerate(ordered) for node in group}
+        if self.graph.number_of_edges():
+            self.modularity = nx.community.modularity(
+                self.graph, [set(group) for group in ordered], weight="weight", resolution=resolution
+            )
+        else:
+            self.modularity = 0.0
         return partition
 
     def analyze_cluster(
@@ -111,24 +125,22 @@ class CommunityDetector:
         domains = set()
         brands = set()
         ips = set()
-        family_ids = set()
 
         for obs_id in members:
             obs = observation_data.get(obs_id, {})
             domains.add(obs.get("domain") or obs.get("host", ""))
             brands.add(obs.get("brand", ""))
             ips.add(obs.get("ip", ""))
-            family_ids.add(obs.get("family_id", ""))
 
         # Find internal edges
         internal_edges = 0
         total_edge_weight = 0.0
 
-        for i, obs1 in enumerate(members):
-            for obs2 in members[i+1:]:
-                if self.graph.has_edge(obs1, obs2):
-                    internal_edges += 1
-                    total_edge_weight += self.graph[obs1][obs2].get("weight", 0.0)
+        member_set = set(members)
+        for left, right, edge in self.graph.subgraph(member_set).edges(data=True):
+            internal_edges += 1
+            total_edge_weight += float(edge.get("weight", 0.0))
+        possible_edges = len(members) * (len(members) - 1) / 2
 
         return {
             "cluster_id": community_id,
@@ -137,8 +149,9 @@ class CommunityDetector:
             "unique_domains": len([d for d in domains if d]),
             "unique_brands": len([b for b in brands if b]),
             "unique_ips": len([ip for ip in ips if ip]),
-            "unique_family_ids": len([f for f in family_ids if f]),
             "internal_edges": internal_edges,
+            "density": internal_edges / possible_edges if possible_edges else 0.0,
+            "modularity": self.modularity,
             "avg_edge_weight": total_edge_weight / internal_edges if internal_edges > 0 else 0.0,
             "top_domains": list(domains)[:5],
             "top_brands": list(brands)[:5],

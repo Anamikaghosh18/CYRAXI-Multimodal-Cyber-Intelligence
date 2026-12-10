@@ -72,10 +72,6 @@
           "type": ["object", "null"],
           "description": "OCR analysis envelope result."
         },
-        "computer_vision": {
-          "type": ["object", "null"],
-          "description": "Computer vision analysis envelope result."
-        },
         "multimodal_fusion": {
           "type": ["object", "null"],
           "description": "Multimodal fusion envelope result."

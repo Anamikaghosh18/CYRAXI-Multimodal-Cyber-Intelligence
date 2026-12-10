@@ -43,7 +43,7 @@
         },
         "modality": {
           "type": "string",
-          "enum": ["url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion", "graph_enrichment"]
+          "enum": ["url", "html_nlp", "ocr", "multimodal_fusion", "graph_enrichment"]
         },
         "execution_hardware": {
           "type": "string",

@@ -26,6 +26,7 @@ def generate_manifest(archive, output_dir, limit=0, offset=0):
     csv_fields = [
         "observation_id",
         "source_record_id",
+        "split",
         "url",
         "normalized_label",
         "has_screenshot",
@@ -51,6 +52,7 @@ def generate_manifest(archive, output_dir, limit=0, offset=0):
             row = {
                 "observation_id": obs.get("observation_id", ""),
                 "source_record_id": obs.get("source_record_id", ""),
+                "split": (obs.get("dataset") or {}).get("split", ""),
                 "url": obs.get("url", {}).get("raw", ""),
                 "normalized_label": (
                     obs.get("label", {})

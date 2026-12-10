@@ -1,195 +1,62 @@
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, Clock3, Database, GitBranch, Gauge, ShieldAlert } from 'lucide-react';
-import { Badge } from '../components/ui/Badge.jsx';
+import { ArrowRight, GitBranch, Link2, Search, ShieldCheck } from 'lucide-react';
 import { investigationApi } from '../lib/api.js';
-import { formatDuration } from '../lib/utils.js';
+import { recordedEvaluation } from '../data/showcase.js';
+import { ColumnChart, HorizontalBarChart } from '../components/EvaluationCharts.jsx';
 
-const modalities = [
-  { key: 'url', label: 'URL analysis', role: 'Heuristic URL score' },
-  { key: 'html_nlp', label: 'HTML / form analysis', role: 'DOM and credential-form signals' },
-  { key: 'ocr', label: 'OCR', role: 'Supporting text evidence' },
-  { key: 'computer_vision', label: 'Visual candidates', role: 'Crop coordinates; brand matching unavailable' },
-  { key: 'multimodal_fusion', label: 'URL / HTML fusion', role: 'Uncalibrated baseline score' },
+const DETECTION_ROWS = [
+  { key: 'url', name: 'URL risk baseline', role: 'Rule-based address checks', description: 'Looks for suspicious URL patterns.' },
+  { key: 'html_nlp', name: 'Page structure baseline', role: 'HTML and language signals', description: 'Looks for login forms and page clues.' },
+  { key: 'multimodal_fusion', name: 'Combined baseline', role: 'URL + page evidence', description: 'Combines available baseline scores.' },
+  { key: 'ocr', name: 'Screenshot text', role: 'Evidence extractor', description: 'Reads text; it does not produce a phishing classifier score.' },
 ];
 
-function Metric({ label, value, detail, icon: Icon }) {
-  return (
-    <article className="rounded-xl border border-neutral-200 bg-white p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-neutral-500">{label}</p>
-          <p className="mt-2 text-2xl font-semibold text-neutral-900">{value}</p>
-        </div>
-        <Icon className="h-4 w-4 text-primary-700" />
-      </div>
-      <p className="mt-2 text-xs text-neutral-500">{detail}</p>
-    </article>
-  );
-}
-
-function Distribution({ title, values, total, tone = 'bg-primary-600' }) {
-  const entries = Object.entries(values || {}).filter(([, count]) => Number(count) > 0);
-  return (
-    <section className="border-t border-neutral-200 py-5 first:border-0 first:pt-0 last:pb-0">
-      <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-neutral-900">{title}</h3>
-        <span className="text-xs text-neutral-500">{total} runs</span>
-      </div>
-      {entries.length === 0 ? (
-        <p className="text-xs text-neutral-500">No measurements yet.</p>
-      ) : (
-        <div className="space-y-3">
-          {entries.map(([label, count]) => {
-            const percentage = total ? (Number(count) / total) * 100 : 0;
-            return (
-              <div key={label}>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span className="capitalize text-neutral-700">{label.replaceAll('_', ' ')}</span>
-                  <span className="tabular-nums text-neutral-500">{count} · {percentage.toFixed(0)}%</span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-sm bg-neutral-100">
-                  <div className={`h-full ${tone}`} style={{ width: `${percentage}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
-}
-
 export function PerformanceMetrics() {
-  const { data: response, isLoading, isError, refetch, isFetching } = useQuery({
-    queryKey: ['investigation-metrics'],
-    queryFn: investigationApi.getMetrics,
-    refetchInterval: 30000,
-  });
-  const metrics = response?.data;
-  const total = metrics?.total_investigations || 0;
-  const pipeline = metrics?.latency_benchmarks?.end_to_end_pipeline;
-  const graph = metrics?.graph_metrics || {};
-  const latencyRows = modalities.map((modality) => ({
-    ...modality,
-    coverage: metrics?.modality_coverage?.[modality.key],
-    latency: metrics?.latency_benchmarks?.per_modality_breakdown?.[modality.key],
+  const { data, error } = useQuery({ queryKey: ['model-evaluation-metrics'], queryFn: investigationApi.getModelMetrics, refetchInterval: 60000 });
+  const modelData = data?.data || {};
+  const detection = modelData.multimodal_detection || {};
+  const modalities = detection.modalities || {};
+  const metadata = detection.evaluation_metadata || {};
+  const classes = metadata.archive_class_counts || { phishing: recordedEvaluation.detection.phishing, benign: recordedEvaluation.detection.benign };
+  const campaign = modelData.campaign_link || {};
+  const campaignMetrics = campaign.test_metrics || recordedEvaluation.campaign;
+  const campaignPairs = campaign.pair_counts?.test?.total || recordedEvaluation.campaign.testPairs;
+  const evaluatedCount = metadata.labeled_observations_in_archive_slice ?? recordedEvaluation.detection.observations;
+  const recallChart = DETECTION_ROWS.filter((row) => row.key !== 'ocr').map((row) => ({
+    label: row.name,
+    shortLabel: row.key === 'multimodal_fusion' ? 'Combined' : row.key === 'html_nlp' ? 'Page' : 'URL',
+    value: modalities[row.key]?.reported_decision_metrics?.phishing_recall ?? (row.key === 'url' ? recordedEvaluation.detection.urlRecall : row.key === 'html_nlp' ? recordedEvaluation.detection.htmlRecall : recordedEvaluation.detection.fusionRecall),
   }));
+  const coverageChart = DETECTION_ROWS.map((row) => {
+    const result = modalities[row.key] || {};
+    const statusCounts = result.status_counts || {};
+    const count = row.key === 'ocr'
+      ? Object.values(statusCounts).reduce((sum, value) => sum + (Number(value) || 0), 0)
+      : result.decision_samples ?? Object.values(statusCounts).reduce((sum, value) => sum + (Number(value) || 0), 0);
+    return { label: row.name, value: evaluatedCount ? Math.min(1, count / evaluatedCount) : null };
+  });
 
-  if (isLoading) {
-    return <div className="p-8 text-sm text-neutral-500">Loading saved-run metrics…</div>;
-  }
-  if (isError || !metrics) {
-    return (
-      <div className="p-6 sm:p-8">
-        <section className="mx-auto max-w-5xl border-l-4 border-rose-500 bg-white p-5">
-          <h1 className="text-lg font-semibold text-neutral-900">Performance metrics unavailable</h1>
-          <p className="mt-1 text-sm text-neutral-600">The investigation metrics endpoint could not be reached.</p>
-          <button type="button" onClick={() => refetch()} className="mt-4 rounded-md bg-neutral-900 px-3 py-2 text-xs font-semibold text-white">Retry</button>
-        </section>
-      </div>
-    );
-  }
+  return <div className="px-4 py-6 sm:px-8 sm:py-8"><div className="mx-auto max-w-6xl space-y-5">
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-[#167663]">CYRAXI · Results</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Model overview</h1><p className="mt-1 text-sm text-slate-600">Phishing checks and campaign linking, in one view.</p></div><Link to="/evaluation" className="inline-flex items-center gap-2 rounded-xl bg-[#145b4d] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#10493e]">Run evaluation <ArrowRight className="h-4 w-4" /></Link></header>
 
-  const mean = pipeline?.count ? formatDuration(pipeline.mean_ms) : '—';
-  const p95 = pipeline?.count ? `${Math.round(pipeline.p95_ms)} ms` : '—';
-  const measured = pipeline?.count || 0;
+    <section className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600"><span className="inline-flex items-center gap-2"><Search className="h-4 w-4 text-[#167663]"/>Check page clues</span><ArrowRight className="hidden h-4 w-4 text-slate-300 sm:block"/><span className="inline-flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-[#167663]"/>Estimate phishing risk</span><ArrowRight className="hidden h-4 w-4 text-slate-300 sm:block"/><span className="inline-flex items-center gap-2"><Link2 className="h-4 w-4 text-[#167663]"/>Connect related pages</span><Link to="/demo" className="ml-auto text-sm font-semibold text-[#126452]">View example <ArrowRight className="ml-1 inline h-3.5 w-3.5"/></Link></section>
 
-  return (
-    <div className="p-5 sm:p-8 lg:p-10">
-      <div className="mx-auto max-w-6xl space-y-6">
-        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-200 pb-5">
-          <div>
-            <p className="text-xs font-semibold uppercase text-primary-700">Operational analytics</p>
-            <h1 className="mt-1 text-2xl font-semibold text-neutral-900">Performance metrics</h1>
-            <p className="mt-1 text-sm text-neutral-600">Computed from saved investigation runs in this workspace.</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Badge variant="outline">{total} saved runs</Badge>
-            <button type="button" disabled={isFetching} onClick={() => refetch()} className="rounded-md border border-neutral-300 px-3 py-2 text-xs font-semibold text-neutral-700 disabled:opacity-50">{isFetching ? 'Refreshing…' : 'Refresh'}</button>
-          </div>
-        </header>
+    {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">Could not load the latest saved results: {error.message}</div>}
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Metric label="Investigation runs" value={total} detail="Saved reports included in this aggregation" icon={Database} />
-          <Metric label="Mean end-to-end" value={mean} detail={`${measured} measured runtimes`} icon={Clock3} />
-          <Metric label="P95 end-to-end" value={p95} detail="Observed 95th percentile; not a benchmark SLA" icon={Gauge} />
-          <Metric label="Related matches" value={graph.total_related_matches ?? 0} detail={`${graph.average_related_matches ?? 0} per saved run`} icon={GitBranch} />
-        </section>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-base font-semibold text-slate-950">Phishing checks</h2><p className="mt-1 text-xs text-slate-500">{evaluatedCount} saved pages · {classes.phishing ?? 0} marked phishing · {classes.benign ?? 0} marked safe</p></div><span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">No safe pages in this sample</span></div>
+      <div className="grid gap-4 lg:grid-cols-2"><ColumnChart title="Pages flagged as phishing" description="Higher bars mean more known phishing pages were caught. This sample cannot show false alarms." data={recallChart}/><HorizontalBarChart title="Checks that returned a result" description={`Usable outputs out of ${evaluatedCount} pages. Screenshot text is evidence only, not a verdict.`} data={coverageChart}/></div>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{DETECTION_ROWS.map((row)=><div key={row.key} className="rounded-lg bg-slate-50 px-3 py-2.5"><p className="text-xs font-semibold text-slate-800">{row.name}</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{row.description}</p></div>)}</div>
+    </section>
 
-        <section className="grid gap-5 lg:grid-cols-2">
-          <div className="border-y border-neutral-200 bg-white px-5 py-5">
-            <h2 className="mb-5 text-sm font-semibold text-neutral-900">Pipeline latency by module</h2>
-            <div className="divide-y divide-neutral-100">
-              {latencyRows.map((row) => {
-                const stats = row.latency;
-                const measuredLatency = stats?.count > 0;
-                return (
-                  <div key={row.key} className="grid grid-cols-[minmax(120px,1fr)_auto_auto] items-center gap-3 py-3 first:pt-0 last:pb-0">
-                    <div>
-                      <p className="text-xs font-semibold text-neutral-800">{row.label}</p>
-                      <p className="mt-0.5 text-[11px] text-neutral-500">{row.role}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-xs tabular-nums text-neutral-800">{measuredLatency ? `${stats.mean_ms.toFixed(1)} ms` : 'No data'}</p>
-                      <p className="text-[10px] text-neutral-500">mean</p>
-                    </div>
-                    <div className="min-w-16 text-right">
-                      <p className="text-xs tabular-nums text-neutral-800">{measuredLatency ? `${stats.p95_ms.toFixed(1)} ms` : '—'}</p>
-                      <p className="text-[10px] text-neutral-500">P95</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="mb-2 flex flex-wrap items-end justify-between gap-2"><div><div className="flex items-center gap-2"><GitBranch className="h-4 w-4 text-violet-700"/><h2 className="text-base font-semibold text-slate-950">Campaign linking model</h2></div><p className="mt-1 text-xs text-slate-500">Ranks pairs of pages that may belong to the same campaign · {campaignPairs.toLocaleString()} held-out test pairs</p></div><Link to="/graph-evaluation" className="text-sm font-semibold text-[#126452]">Graph results <ArrowRight className="ml-1 inline h-3.5 w-3.5"/></Link></div><ColumnChart title="Test results" description="All five comparison metrics. Higher is better; these measure page linking, not phishing detection." data={[
+        { label: 'Average precision', shortLabel: 'Avg. precision', value: campaignMetrics.average_precision },
+        { label: 'ROC-AUC', shortLabel: 'ROC-AUC', value: campaignMetrics.roc_auc },
+        { label: 'Precision', shortLabel: 'Precision', value: campaignMetrics.precision },
+        { label: 'Recall', shortLabel: 'Recall', value: campaignMetrics.recall },
+        { label: 'F1 score', shortLabel: 'F1', value: campaignMetrics.f1 },
+      ]}/></section>
 
-          <div className="border-y border-neutral-200 bg-white px-5 py-5">
-            <h2 className="mb-5 text-sm font-semibold text-neutral-900">Module coverage</h2>
-            {total === 0 ? <p className="text-xs text-neutral-500">No saved runs to measure.</p> : (
-              <div className="space-y-4">
-                {latencyRows.map((row) => {
-                  const count = row.coverage?.count || 0;
-                  const percent = row.coverage?.coverage_rate || 0;
-                  return (
-                    <div key={row.key}>
-                      <div className="mb-1 flex justify-between text-xs">
-                        <span className="text-neutral-700">{row.label}</span>
-                        <span className="tabular-nums text-neutral-500">{count}/{total} · {(percent * 100).toFixed(0)}%</span>
-                      </div>
-                      <div className="h-2 overflow-hidden rounded-sm bg-neutral-100"><div className="h-full bg-emerald-600" style={{ width: `${percent * 100}%` }} /></div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="grid gap-5 lg:grid-cols-2">
-          <div className="border-y border-neutral-200 bg-white px-5 py-5">
-            <Distribution title="Verdict distribution" values={metrics.verdict_distribution} total={total} tone="bg-rose-600" />
-            <Distribution title="Run status" values={metrics.status_distribution} total={total} tone="bg-primary-600" />
-          </div>
-          <div className="border-y border-neutral-200 bg-white px-5 py-5">
-            <h2 className="mb-4 text-sm font-semibold text-neutral-900">Graph intelligence coverage</h2>
-            <div className="space-y-3 text-xs">
-              <div className="flex justify-between"><span className="text-neutral-600">Runs with related matches</span><strong className="tabular-nums text-neutral-900">{((graph.reports_with_graph_matches_rate || 0) * 100).toFixed(0)}%</strong></div>
-              <div className="flex justify-between"><span className="text-neutral-600">Community assignment</span><strong className="tabular-nums text-neutral-900">{((graph.community_clustering_rate || 0) * 100).toFixed(0)}%</strong></div>
-              <div className="flex justify-between"><span className="text-neutral-600">Temporal analysis available</span><strong className="tabular-nums text-neutral-900">{((graph.temporal_analysis_rate || 0) * 100).toFixed(0)}%</strong></div>
-              <div className="flex justify-between"><span className="text-neutral-600">Temporal burst rate</span><strong className="tabular-nums text-neutral-900">{((graph.temporal_burst_rate || 0) * 100).toFixed(0)}%</strong></div>
-            </div>
-            <div className="mt-5 border-t border-neutral-100 pt-4">
-              <p className="text-xs font-semibold text-neutral-800">Classification quality metrics</p>
-              <p className="mt-1 text-xs leading-5 text-neutral-500">Accuracy, precision, recall, and calibration are not computed from these operational reports. Run a labeled, held-out evaluation before treating scores as model-performance metrics.</p>
-            </div>
-          </div>
-        </section>
-
-        <p className="flex items-start gap-2 border-l-2 border-amber-500 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950">
-          <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          These are live workspace measurements, not the offline benchmark report. Coverage means a module returned usable output; it does not measure accuracy.
-        </p>
-      </div>
-    </div>
-  );
+    <p className="text-xs leading-5 text-slate-500">{error ? 'Recorded results are shown while live evaluation data is unavailable.' : 'These are saved project results. Run an evaluation to create a fresh comparison.'} A balanced phishing and safe sample is needed to measure false alarms and overall accuracy.</p>
+  </div></div>;
 }

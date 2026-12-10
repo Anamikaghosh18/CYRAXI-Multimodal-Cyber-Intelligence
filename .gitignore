@@ -121,6 +121,7 @@ pnpm-debug.log*
 *.pkl
 *.pickle
 *.joblib
+!modules/graph_ai/models/campaign_link_model.joblib
 
 # Generated model and pipeline outputs
 outputs/

@@ -29,6 +29,7 @@ import zipfile
 from typing import Generator, Dict, Any
 
 from modules.dataset_adapter.reader import (
+    assign_dataset_split,
     record_to_canonical_observation,
     parse_info_content,
 )
@@ -182,6 +183,7 @@ class GDriveDatasetReader:
                     info_dict=info_dict,
                     available_files=available_files,
                     source_archive_path=f"gdrive://{self.file_id}",
+                    split=assign_dataset_split(self.dataset_id, d, info_dict),
                 )
 
     def total_count(self) -> int:

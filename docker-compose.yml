@@ -95,7 +95,6 @@ services:
       ENABLE_URL_ANALYZER: "true"
       ENABLE_HTML_ANALYZER: "true"
       ENABLE_OCR_EXTRACTOR: "true"
-      ENABLE_CV_DETECTOR: "true"
       ENABLE_FUSION_ENGINE: "true"
       ENABLE_NEO4J_INGESTION: "true"
     volumes:

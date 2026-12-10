@@ -19,7 +19,6 @@ from modules.dataset_adapter.artifacts import (
 from modules.url_analyzer.service import URLAnalysisService
 from modules.html_analyzer.analyzer import analyze_html
 from modules.ocr_extractor.extractor import extract_ocr
-from modules.cv_detector.detector import detect_logo_candidates
 from modules.fusion_engine.fusion import fuse_predictions
 
 
@@ -149,9 +148,6 @@ def _iter_pipeline_output_lines(archive_path, limit, offset, run_id, counts):
         screenshot_bytes = get_artifact_bytes(
             archive_path, observation, "screenshot"
         )
-        coordinates_text = get_artifact_text(
-            archive_path, observation, "yolo_coords"
-        )
 
         url_output = _run_module(
             lambda: url_service.analyze(
@@ -176,17 +172,7 @@ def _iter_pipeline_output_lines(archive_path, limit, offset, run_id, counts):
             ),
             "ocr", observation_id, run_id,
         )
-        cv_output = _run_module(
-            lambda: detect_logo_candidates(
-                observation_id,
-                run_id,
-                coordinates_text=coordinates_text,
-                screenshot_bytes=screenshot_bytes,
-            ),
-            "computer_vision", observation_id, run_id,
-        )
-
-        upstream_outputs = [url_output, html_output, ocr_output, cv_output]
+        upstream_outputs = [url_output, html_output, ocr_output]
         fusion_output = _run_module(
             lambda: fuse_predictions(observation_id, run_id, upstream_outputs),
             "multimodal_fusion", observation_id, run_id,
@@ -203,7 +189,6 @@ def _iter_pipeline_output_lines(archive_path, limit, offset, run_id, counts):
                     "url": "url_success",
                     "html_nlp": "html_success",
                     "ocr": "ocr_success",
-                    "computer_vision": "cv_success",
                     "multimodal_fusion": "fusion_success",
                 }.get(modality)
                 if key:
@@ -227,7 +212,6 @@ def run_pipeline(archive_path, output_dir, limit=10, offset=0, run_id=None):
         "url_success": 0,
         "html_success": 0,
         "ocr_success": 0,
-        "cv_success": 0,
         "fusion_success": 0,
         "fusion_skipped": 0,
         "errors": 0,

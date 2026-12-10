@@ -22,15 +22,15 @@ The current product and research direction is defined in the [CYRAXI Product Req
 
 ## 1. Project Summary
 
-CYRAXI is a **multimodal cybercrime intelligence platform** designed to detect phishing attacks by fusing signals from five distinct analysis modalities:
+CYRAXI is a multimodal cybercrime intelligence platform. Its implemented evidence modalities are URL, HTML/NLP, and OCR; graph analysis links observations into reviewable campaign candidates:
 
 | Modality | Module | Description |
 |---|---|---|
 | **URL Analysis** | `modules/url_analyzer/` | Lexical + statistical feature extraction with ensemble classification |
 | **HTML / NLP** | `modules/html_analyzer/` | DOM parsing, form action detection, and semantic text analysis |
 | **OCR Extraction** | `modules/ocr_extractor/` | Screenshot text and credential keyword extraction |
-| **Computer Vision** | `modules/cv_detector/` | Logo embedding matching against a reference brand gallery |
-| **Multimodal Fusion** | `modules/fusion_engine/` | Calibrated fusion with dynamic modality reweighting |
+| **Campaign graph** | `modules/graph_ai/` | Candidate generation, label-blind pair features, community detection |
+| **Multimodal Fusion** | `modules/fusion_engine/` | URL/HTML baseline score with OCR as supporting evidence |
 
 All modules produce a canonical `ModelOutputEnvelope` (defined in `schemas/model-output.schema.json`) and results are ingested into a **knowledge graph** for campaign clustering and graph-based reasoning.
 
@@ -45,8 +45,8 @@ flowchart TD
     M2["Module 2\nURL Analysis Pipeline"]
     M3["Module 3\nHTML / NLP Analysis"]
     M4["Module 4\nOCR Extraction"]
-    M5["Module 5\nComputer Vision"]
-    M6["Module 6\nMultimodal Fusion Engine"]
+    M5["Module 5\nMultimodal Fusion Engine"]
+    M6["Module 6\nCampaign Graph AI"]
     M7["Module 7\nKnowledge Graph"]
     M8["Module 8\nEvaluation & Dashboard"]
 
@@ -54,11 +54,9 @@ flowchart TD
     M1 --> M2
     M1 --> M3
     M1 --> M4
-    M1 --> M5
     M2 --> M6
     M3 --> M6
-    M4 --> M6
-    M5 --> M6
+    M4 --> M5
     M1 --> M7
     M6 --> M7
     M6 --> M8
@@ -77,8 +75,7 @@ flowchart TD
 ### Module 1 — URL Analysis Pipeline
 - **Input:** `Observation.url`
 - **Output:** `ModelOutputEnvelope` (`modality: "url"`)
-- **Models:** Heuristic baseline → Logistic Regression → Random Forest → **Soft-Voting Ensemble**
-- **Target accuracy:** > 85% (achieved: **96.5%** — see §4)
+- **Models:** Heuristic baseline and saved URL models; reported quality must come from a reproducible held-out evaluation.
 
 ### Module 2 — HTML / NLP Analysis
 - **Input:** `artifacts.html` byte stream
@@ -89,16 +86,12 @@ flowchart TD
 - **Input:** `artifacts.screenshot` (`shot.png`)
 - **Output:** `ModelOutputEnvelope` (`modality: "ocr"`)
 
-### Module 4 — Computer Vision
-- **Input:** `artifacts.screenshot` + `artifacts.auxiliary.yolo_coords_path`
-- **Output:** `ModelOutputEnvelope` (`modality: "computer_vision"`)
-
-### Module 5 — Multimodal Fusion Engine
+### Module 4 — Multimodal Fusion Engine
 - **Input:** All upstream `ModelOutputEnvelope` records for one `observation_id`
 - **Output:** Unified `ModelOutputEnvelope` (`modality: "multimodal_fusion"`)
-- **Logic:** Calibrated fusion with dynamic weight re-normalization when modalities are missing; brand-domain identity conflict detection
+- **Logic:** URL/HTML baseline score with missing-evidence reporting; scores are uncalibrated heuristics.
 
-### Module 6 — Knowledge Graph
+### Module 5 — Campaign graph and Knowledge Graph
 - **Input:** Canonical observations + fusion envelopes
 - **Output:** Populated knowledge graph (idempotent MERGE operations)
 - **Scripts:** `modules/graph_ingestion/`, batch migration scripts
@@ -106,33 +99,13 @@ flowchart TD
 ### Module 7 — Evaluation & Reporting Dashboard
 - **Input:** Ground truth + model predictions
 - **Output:** Scientific metric plots, benchmark reports, web dashboard
-- **Scripts:** `scripts/plot_metrics.py`, `scripts/generate_metrics_report.py`
+- **Scripts:** `scripts/evaluate_multimodal_run.py`, `scripts/run_graph_similarity.py`, `scripts/train_campaign_link_model.py`
 
 ---
 
-## 4. URL Analysis — Benchmark Results
+## 4. Evaluation status
 
-> GroupKFold (k=5) cross-validation **grouped by registered domain** to prevent data leakage.
-
-### Model Comparison (600 Balanced Samples)
-
-| Model | Accuracy | F1 | Precision | Recall | ROC-AUC |
-|---|---|---|---|---|---|
-| Majority Class Baseline | 50.0% ± 0.0% | 0.665 | 0.500 | 1.000 | 0.500 |
-| Heuristic Rule Baseline | 55.0% ± 6.2% | 0.176 | 0.941 | 0.100 | 0.938 |
-| Logistic Regression (L2) | 95.5% ± 1.6% | 0.954 | 0.963 | 0.947 | 0.992 |
-| Random Forest (100 Trees) | 95.3% ± 1.8% | 0.957 | 0.951 | 0.963 | 0.997 |
-| **Soft-Voting Ensemble** | **96.5% ± 1.2%** | **0.965** | **0.970** | **0.960** | **0.997** |
-
-### Top 5 URL Features (Gini Importance)
-
-| Rank | Feature | Importance | Why |
-|---|---|---|---|
-| 1 | `url_length` | 0.246 | Phishing kits embed long deceptive subpaths |
-| 2 | `entropy_full_url` | 0.207 | High Shannon entropy from random token generation |
-| 3 | `path_length` | 0.138 | Nested paths mimicking legitimate URL hierarchies |
-| 4 | `has_https` | 0.112 | Historic phishing crawls skew towards HTTP |
-| 5 | `num_digits` | 0.089 | Hexadecimal tokens and obfuscated session hashes |
+Earlier benchmark tables in this overview were fixed snapshot values without a reproducible evaluation artifact; they have been withdrawn. The current URL and HTML outputs are baseline scores, not validated/calibrated probabilities. Campaign pair-ranking results are saved under `outputs/campaign_model/` after the training workflow and have sampling limitations described in the evaluation report.
 
 ---
 
@@ -189,26 +162,9 @@ flowchart LR
 
 ---
 
-## 6. Evaluation Metrics & Scientific Figures
+## 6. Evaluation Metrics
 
-All plots generated at 300 dpi. Source: [`scripts/plot_metrics.py`](../scripts/plot_metrics.py).
-
-| Figure | Description |
-|---|---|
-| ![Modality Performance](images/metrics/01_modality_performance_comparison.png) | |
-| `01_modality_performance_comparison.png` | Grouped bar chart — Accuracy / Precision / Recall / F1 across all 5 modalities |
-| `02_roc_curves_multimodal.png` | ROC curves with AUC for each modality |
-| `03_confusion_matrix_fusion.png` | Confusion matrices — pre-fusion vs post-fusion |
-| `04_pipeline_latency_benchmarks.png` | Mean vs P95 latency per pipeline stage |
-| `05_multimodal_fusion_synergy.png` | Fusion lift (accuracy gain) + modality concordance |
-| `06_top_targeted_brands_distribution.png` | Top targeted brand distribution (phishing frequency) |
-
-Full benchmark report: [`docs/evaluation/CYRAXI_MULTIMODAL_METRICS_REPORT.md`](evaluation/CYRAXI_MULTIMODAL_METRICS_REPORT.md)
-
-Regenerate all figures:
-```bash
-python scripts/plot_metrics.py
-```
+Use run-specific held-out evaluations and the documented data/split limitations in [`docs/evaluation/CYRAXI_MULTIMODAL_METRICS_REPORT.md`](evaluation/CYRAXI_MULTIMODAL_METRICS_REPORT.md). Dashboard operational measurements are separate from model quality metrics.
 
 ---
 
@@ -224,6 +180,7 @@ python scripts/plot_metrics.py
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/v1/investigation/metrics` | Aggregated platform metrics (phishing rate, latency, brand distribution) |
+| `GET` | `/api/v1/investigation/model-metrics` | Latest persisted detection, campaign-link, and graph-discovery evaluations |
 | `POST` | `/api/v1/investigation/` | Submit new investigation |
 | `GET` | `/api/v1/investigation/{id}` | Retrieve investigation result |
 

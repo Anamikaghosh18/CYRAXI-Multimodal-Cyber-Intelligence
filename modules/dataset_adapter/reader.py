@@ -23,6 +23,21 @@ def generate_observation_id(dataset_id: str, source_record_id: str) -> str:
     return f"obs_{hashlib.md5(seed).hexdigest()}"
 
 
+def assign_dataset_split(dataset_id: str, source_record_id: str, info_dict: Optional[Dict[str, Any]] = None) -> str:
+    """Assign a deterministic 70/15/15 split while keeping each domain in one split."""
+    info = info_dict or {}
+    raw_url = info.get("url") or ""
+    domain = parse_url_components(raw_url).get("domain")
+    group = str(domain or info.get("family_id") or source_record_id).strip().lower()
+    digest = hashlib.sha256(f"{dataset_id}:{group}:split-v1".encode("utf-8")).hexdigest()
+    bucket = int(digest[:8], 16) % 10000
+    if bucket < 7000:
+        return "train"
+    if bucket < 8500:
+        return "validation"
+    return "test"
+
+
 def parse_info_content(content_str: str) -> Dict[str, Any]:
     """Parse python-dict format info.txt string into a dictionary."""
     content_str = content_str.strip()
@@ -271,6 +286,7 @@ class PhishpediaDatasetReader:
             info_dict=info_dict,
             available_files=available_files,
             source_archive_path=self.archive_path,
+            split=assign_dataset_split(self.dataset_id, record_id, info_dict),
         )
 
     def get_observation_by_id(self, observation_id: str) -> Optional[Dict[str, Any]]:

@@ -20,7 +20,7 @@ class CandidateGenerator:
         max_candidates_per_obs: int = 100,
         use_domain_index: bool = True,
         use_ip_index: bool = True,
-        use_brand_index: bool = True,
+        use_brand_index: bool = False,
         brand_candidate_limit: int = 50,
     ):
         """
@@ -42,6 +42,7 @@ class CandidateGenerator:
         # Indexes
         self.domain_index: Dict[str, List[str]] = defaultdict(list)
         self.ip_index: Dict[str, List[str]] = defaultdict(list)
+        self.asn_index: Dict[str, List[str]] = defaultdict(list)
         self.brand_index: Dict[str, List[str]] = defaultdict(list)
         self.observation_data: Dict[str, Dict] = {}
 
@@ -66,6 +67,10 @@ class CandidateGenerator:
             ip = obs_data.get("ip")
             if ip:
                 self.ip_index[ip].append(obs_id)
+
+        asn = obs_data.get("asn")
+        if asn:
+            self.asn_index[str(asn)].append(obs_id)
 
         # Brand index
         if self.use_brand_index:
@@ -120,6 +125,14 @@ class CandidateGenerator:
                             candidates[candidate] = "shared_ip"
                             if len(candidates) == candidate_limit:
                                 break
+
+            asn = obs_data.get("asn")
+            if len(candidates) < candidate_limit and asn:
+                for candidate in self.asn_index.get(str(asn), []):
+                    if candidate != target_id and candidate not in candidates:
+                        candidates[candidate] = "shared_asn"
+                        if len(candidates) == candidate_limit:
+                            break
 
             # Brand-based candidates (with limit)
             if len(candidates) < candidate_limit and self.use_brand_index:

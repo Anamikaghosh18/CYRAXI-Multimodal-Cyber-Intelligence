@@ -55,7 +55,7 @@ export function InvestigationReport() {
 
   if (isLoading) {
     return (
-      <div className="p-8 flex items-center justify-center">
+      <div className="flex min-h-[50vh] items-center justify-center px-5 py-10">
         <Loader2 className="w-8 h-8 animate-spin text-neutral-400" />
       </div>
     );
@@ -89,28 +89,26 @@ export function InvestigationReport() {
   const urlOutput = modules.url?.result || {};
   const htmlOutput = modules.html_nlp?.result || {};
   const ocrOutput = modules.ocr?.result || {};
-  const visualOutput = modules.computer_vision?.result || {};
   const urlClass = urlOutput.classification || {};
   const htmlFeatures = htmlOutput.dom_features || {};
   const formSignals = htmlFeatures.forms || [];
   const urgencyCues = htmlOutput.nlp_signals?.urgency_cues || [];
   const credentialKeywords = ocrOutput.extracted_credentials_keywords || [];
-  const visualCandidates = visualOutput.detected_elements || [];
-  const availableModules = ['url', 'html_nlp', 'ocr', 'computer_vision', 'multimodal_fusion']
+  const availableModules = ['url', 'html_nlp', 'ocr', 'multimodal_fusion']
     .filter((key) => ['success', 'partial'].includes(modules[key]?.status)).length;
   return (
-    <div className="p-8">
-      <div className="max-w-7xl mx-auto">
+      <div className="px-4 py-6 sm:px-8 sm:py-9">
+      <div className="mx-auto max-w-6xl space-y-6">
         {/* Header */}
-        <div className="mb-8">
-          <Link to="/history" className="inline-flex items-center gap-2 text-sm text-neutral-600 hover:text-neutral-900 mb-4">
+        <div>
+          <Link to="/history" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-[#126452] hover:text-[#0b493c]">
             <ArrowLeft className="w-4 h-4" />
             Back to History
           </Link>
           <div className="flex items-start justify-between">
             <div>
-              <div className="flex flex-wrap items-center gap-2"><h1 className="text-2xl font-semibold text-neutral-900">Archive investigation</h1><Badge variant="info">{availableModules}/5 modules returned evidence</Badge></div>
-              <p className="text-neutral-600 mt-1">
+              <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight text-slate-950">Investigation report</h1><Badge variant="info">{availableModules} evidence checks completed</Badge></div>
+              <p className="mt-2 max-w-3xl break-all text-sm text-slate-600">
                 {data.input_type === 'url' ? defangUrl(data.input_value) : truncateId(data.input_value)}
               </p>
             </div>
@@ -118,7 +116,7 @@ export function InvestigationReport() {
               {data.status === 'success' ? 'Report saved' : 'Needs review'}
             </Badge>
           </div>
-          <div className="flex items-center gap-4 mt-4 text-sm text-neutral-500">
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500">
             <span className="flex items-center gap-1">
               <Clock className="w-4 h-4" />
               {formatDate(data.created_at)}
@@ -130,16 +128,14 @@ export function InvestigationReport() {
           </div>
         </div>
 
-        <section className="mb-6 grid gap-4 rounded-2xl border border-slate-700 bg-[#0f172a] p-5 text-white shadow-sm sm:grid-cols-2 lg:grid-cols-4 sm:p-6">
-          <div className="sm:col-span-2 lg:col-span-1"><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-accent-200">Archive label</p><p className="mt-2 text-xl font-semibold">{data.observation_data?.label?.ground_truth?.normalized_label || 'Not provided'}</p><p className="mt-1 text-xs leading-5 text-white/55">Dataset annotation; this is separate from the experimental model output.</p></div>
-          <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/45">Target brand</p><p className="mt-2 font-medium">{data.observation_data?.label?.ground_truth?.target_brand || 'Not recorded'}</p><p className="mt-1 text-xs text-white/55">Capture: {data.observation_data?.source_record_id || 'unknown'}</p></div>
-          <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/45">Observed domain</p><p className="mt-2 break-all font-mono text-sm">{data.observation_data?.url?.domain || 'Not recorded'}</p><p className="mt-1 text-xs text-white/55">Captured: {formatDate(data.observation_data?.timestamps?.captured_at)}</p></div>
-          <div><p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-white/45">Artifacts in capture</p><div className="mt-2 flex flex-wrap gap-1.5">{[['HTML', data.observation_data?.availability?.has_html], ['OCR', data.observation_data?.availability?.has_ocr], ['Screenshot', data.observation_data?.availability?.has_screenshot]].map(([name, present]) => <span key={name} className={`rounded-full px-2 py-1 text-[10px] font-medium ${present ? 'bg-accent-300/15 text-accent-200' : 'bg-white/10 text-white/40'}`}>{name} {present ? 'present' : 'missing'}</span>)}</div><p className="mt-2 text-xs text-white/55">Only available artifacts can be analyzed.</p></div>
+        <section className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-[1.1fr_.9fr] sm:p-7">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Archive finding</p><p className="mt-2 text-2xl font-semibold capitalize text-slate-950">{data.observation_data?.label?.ground_truth?.normalized_label || 'Label not provided'}</p><p className="mt-2 max-w-lg text-sm leading-6 text-slate-600">This is the source dataset annotation. It is shown separately from the model’s baseline assessment.</p><p className="mt-4 text-sm text-slate-600">Target brand: <span className="font-medium text-slate-900">{data.observation_data?.label?.ground_truth?.target_brand || 'Not recorded'}</span></p></div>
+          <div className="rounded-xl bg-[#f4f7f5] p-4"><p className="text-xs font-semibold uppercase tracking-wider text-slate-500">What was available to check</p><div className="mt-3 flex flex-wrap gap-2">{[['Web page', data.observation_data?.availability?.has_html], ['Screenshot text', data.observation_data?.availability?.has_ocr], ['Screenshot', data.observation_data?.availability?.has_screenshot]].map(([name, present]) => <span key={name} className={`rounded-full px-3 py-1.5 text-xs font-medium ${present ? 'bg-white text-[#126452] ring-1 ring-[#d3e6df]' : 'bg-slate-100 text-slate-500'}`}>{name} · {present ? 'available' : 'not available'}</span>)}</div><p className="mt-3 text-xs leading-5 text-slate-500">Checks can only use artifacts present in the saved capture.</p></div>
         </section>
 
-        <div className="mb-6">
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Explore the graph neighborhood <span className="ml-2 font-normal text-slate-500">See how this record connects to related entities</span></summary><div className="mt-5">
           <ObservationGraph graph={graph?.data} observationId={data.observation_id} isLoading={graphLoading} error={graphError} />
-        </div>
+        </div></details>
 
         {/* Warnings */}
         {data.warnings.length > 0 && (
@@ -162,10 +158,8 @@ export function InvestigationReport() {
 
         {/* Observation Data */}
         {data.observation_data && (
-          <div className="bg-white rounded-lg border border-neutral-200 mb-6">
-            <div className="px-6 py-4 border-b border-neutral-200">
-              <h2 className="text-lg font-semibold text-neutral-900">Observation Details</h2>
-            </div>
+          <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-800">Web address and source details</summary>
             <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
                 <h3 className="text-sm font-medium text-neutral-600 mb-2">URL</h3>
@@ -189,7 +183,7 @@ export function InvestigationReport() {
                 </p>
               </div>
             </div>
-          </div>
+          </details>
         )}
 
         <section className="mb-6 rounded-2xl border border-neutral-200 bg-white shadow-sm">
@@ -222,13 +216,6 @@ export function InvestigationReport() {
               {ocrOutput.extracted_text_raw && <details className="mt-3"><summary className="cursor-pointer text-xs font-semibold text-primary-700">Inspect extracted text</summary><pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-50 p-3 text-[11px] text-neutral-700">{ocrOutput.extracted_text_raw}</pre></details>}
             </EvidencePanel>
 
-            <EvidencePanel title="Visual candidates" status={modules.computer_vision?.status}>
-              <DataPoint label="Candidate crops" value={visualOutput.classification?.num_candidates_found ?? 0} />
-              <DataPoint label="Brand match performed" value={visualOutput.brand_match_performed ? 'Yes' : 'No'} />
-              <p className="mt-3 text-xs leading-5 text-neutral-500">Candidate regions are not brand identifications. This prototype does not claim a visual brand match.</p>
-              {visualCandidates.length > 0 && <div className="mt-3 space-y-2">{visualCandidates.slice(0, 4).map((candidate) => <div key={candidate.candidate_id} className="rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600">Candidate {candidate.candidate_id} · box {candidate.box_2d?.join(', ') || 'not recorded'}</div>)}</div>}
-            </EvidencePanel>
-
             <EvidencePanel title="Combined baseline" status={fusion?.status}>
               <DataPoint label="Baseline assessment" value={fusionClassification?.verdict?.replace('_', ' ') || (fusion?.result?.insufficient_evidence ? 'Insufficient evidence' : 'No combined score')} />
               <DataPoint label="Score" value={typeof fusionClassification?.confidence_score === 'number' ? `${(fusionClassification.confidence_score * 100).toFixed(1)}% · uncalibrated` : 'Not produced'} />
@@ -240,11 +227,9 @@ export function InvestigationReport() {
         </section>
 
         {/* Related Observations */}
-        <div className="bg-white rounded-lg border border-neutral-200 mb-6">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="px-6 py-4 border-b border-neutral-200">
-            <h2 className="text-lg font-semibold text-neutral-900">
-              Related Observations ({data.related_observations?.length || 0})
-            </h2>
+            <h2 className="text-lg font-semibold text-neutral-900">Related pages and campaign clues <span className="ml-1 text-sm font-normal text-slate-500">({data.related_observations?.length || 0})</span></h2>
           </div>
           {(data.related_observations?.length || 0) === 0 ? (
             <div className="p-6 text-center text-neutral-500">
@@ -278,10 +263,10 @@ export function InvestigationReport() {
               ))}
             </div>
           )}
-        </div>
+        </section>
 
         {/* Graph Intelligence */}
-        <div className="bg-white rounded-lg border border-neutral-200 mb-6">
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Community and graph analysis details</summary><div className="mt-5 bg-white rounded-lg border border-neutral-200 mb-6">
           <div className="px-6 py-4 border-b border-neutral-200">
             <h2 className="text-lg font-semibold text-neutral-900">Graph Intelligence</h2>
           </div>
@@ -334,10 +319,10 @@ export function InvestigationReport() {
               )}
             </div>
           </div>
-        </div>
+        </div></details>
 
         {data.module_results?.graph_persistence && (
-          <div className="bg-white rounded-lg border border-neutral-200 mb-6">
+          <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Graph storage status</summary><div className="mt-4 bg-white rounded-lg border border-neutral-200 mb-6">
             <div className="px-6 py-4 border-b border-neutral-200">
               <h2 className="text-lg font-semibold text-neutral-900">Graph Update</h2>
             </div>
@@ -349,11 +334,11 @@ export function InvestigationReport() {
                 <span>{data.module_results.graph_persistence.nodes_merged} nodes and {data.module_results.graph_persistence.relationships_merged} relationships merged</span>
               )}
             </div>
-          </div>
+          </div></details>
         )}
 
         {/* Execution Metadata */}
-        <div className="bg-white rounded-lg border border-neutral-200">
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Technical run details</summary><div className="mt-4 bg-white rounded-lg border border-neutral-200">
           <div className="px-6 py-4 border-b border-neutral-200">
             <h2 className="text-lg font-semibold text-neutral-900">Execution Metadata</h2>
           </div>
@@ -380,7 +365,7 @@ export function InvestigationReport() {
               </div>
             </div>
           </div>
-        </div>
+        </div></details>
       </div>
     </div>
   );

@@ -40,10 +40,6 @@ class TestFusionEngine(unittest.TestCase):
                 "extracted_credentials_keywords": ["password"],
                 "classification": {"confidence_score": 0.99},
             }),
-            envelope("computer_vision", result={
-                "detected_elements": [{}, {}],
-                "brand_match_performed": False,
-            }),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
         self.assertEqual(result["status"], "partial")
@@ -55,7 +51,7 @@ class TestFusionEngine(unittest.TestCase):
         self.assertEqual(result["result"]["active_modalities"], ["url", "html_nlp"])
         self.assertEqual(
             [item["score"] for item in result["result"]["evidence_summary"]],
-            [0.8, 0.4, None, None],
+            [0.8, 0.4, None],
         )
         self.assertIn("uncalibrated", " ".join(result["result"]["limitations"]))
         self.assertIn(
@@ -68,24 +64,19 @@ class TestFusionEngine(unittest.TestCase):
             envelope("url", score=0.73, predicted=True),
             envelope("html_nlp", status="skipped"),
             envelope("ocr", status="skipped"),
-            envelope("computer_vision", status="skipped"),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
         self.assertEqual(result["result"]["classification"]["confidence_score"], 0.73)
         self.assertEqual(result["result"]["active_modalities"], ["url"])
         self.assertEqual(result["status"], "partial")
 
-    def test_ocr_cv_evidence_without_probabilities_has_no_verdict(self):
+    def test_ocr_evidence_without_probabilities_has_no_verdict(self):
         outputs = [
             envelope("url", status="skipped"),
             envelope("html_nlp", status="skipped"),
             envelope("ocr", result={
                 "text_character_count": 12,
                 "extracted_credentials_keywords": ["login"],
-            }),
-            envelope("computer_vision", result={
-                "detected_elements": [{}],
-                "brand_match_performed": False,
             }),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
@@ -111,7 +102,6 @@ class TestFusionEngine(unittest.TestCase):
             envelope("url", score=0.2, predicted=False),
             envelope("html_nlp", status="skipped"),
             envelope("ocr", status="skipped"),
-            envelope("computer_vision", status="skipped"),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
         self.assertEqual(result["result"]["classification"]["confidence_score"], 0.8)
@@ -128,7 +118,6 @@ class TestFusionEngine(unittest.TestCase):
                 "  url: -0.1\n"
                 "  html_nlp: 0.25\n"
                 "  ocr: 0.1\n"
-                "  computer_vision: 0.35\n",
                 encoding="utf-8",
             )
             with patch("modules.fusion_engine.fusion.CONFIG_PATH", config):
@@ -142,7 +131,6 @@ class TestFusionEngine(unittest.TestCase):
             envelope("url", score=0.6, predicted=False),
             envelope("html_nlp", status="skipped"),
             envelope("ocr", status="skipped"),
-            envelope("computer_vision", status="skipped"),
         ]
 
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
@@ -166,7 +154,6 @@ class TestFusionEngine(unittest.TestCase):
             envelope("url", score=0.2, predicted=False),
             envelope("html_nlp", score=0.8, predicted=True),
             envelope("ocr", result={"text_character_count": 20}),
-            envelope("computer_vision", result={"detected_elements": [{}, {}]}),
         ]
         result = fuse_predictions(OBS_ID, RUN_ID, outputs)
 

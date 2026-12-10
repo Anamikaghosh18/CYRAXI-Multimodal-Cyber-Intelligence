@@ -1,120 +1,54 @@
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, ArrowRight, Clock3, Database, GitBranch, Play, ShieldAlert } from 'lucide-react';
-import { Badge } from '../components/ui/Badge.jsx';
-import { investigationApi, graphApi } from '../lib/api.js';
-import { defangUrl, formatDate, formatDuration, truncateId } from '../lib/utils.js';
-
-function Summary({ label, value, note, icon: Icon }) {
-  return (
-    <article className="border-l-2 border-primary-700 bg-white px-4 py-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-medium text-neutral-500">{label}</p>
-        <Icon className="h-4 w-4 text-primary-700" />
-      </div>
-      <p className="mt-2 text-2xl font-semibold tabular-nums text-neutral-950">{value}</p>
-      <p className="mt-1 text-[11px] text-neutral-500">{note}</p>
-    </article>
-  );
-}
-
-function ServiceStatus({ label, loading, error, ready, readyText = 'Connected', detail }) {
-  const state = loading ? 'Checking' : error ? 'Offline' : ready ? readyText : 'Unavailable';
-  const tone = loading ? 'bg-neutral-100 text-neutral-600' : error || !ready ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700';
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-neutral-100 py-3 last:border-0">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-neutral-800">{label}</p>
-        <p className="truncate text-xs text-neutral-500">{detail || 'Service health endpoint'}</p>
-      </div>
-      <Badge variant="outline"><span className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${ready && !error ? 'bg-emerald-600' : error || (!loading && !ready) ? 'bg-rose-600' : 'bg-neutral-400'}`} />{state}</Badge>
-    </div>
-  );
-}
+import { ArrowRight, CheckCircle2, Clock3, Search, ShieldAlert } from 'lucide-react';
+import { investigationApi } from '../lib/api.js';
+import { defangUrl, formatDate, truncateId } from '../lib/utils.js';
 
 export function Dashboard() {
-  const healthQuery = useQuery({
-    queryKey: ['health'],
-    queryFn: investigationApi.health,
-    refetchInterval: 30000,
-  });
-  const graphHealthQuery = useQuery({
-    queryKey: ['graph-health'],
-    queryFn: graphApi.health,
-    refetchInterval: 30000,
-  });
-  const investigationsQuery = useQuery({
-    queryKey: ['investigations'],
-    queryFn: () => investigationApi.listInvestigations(20),
-  });
-  const metricsQuery = useQuery({
-    queryKey: ['investigation-metrics'],
-    queryFn: investigationApi.getMetrics,
-    refetchInterval: 30000,
-  });
-
-  const runs = investigationsQuery.data?.data?.investigations || [];
-  const metrics = metricsQuery.data?.data;
-  const pipelineLatency = metrics?.latency_benchmarks?.end_to_end_pipeline;
-  const verdicts = metrics?.verdict_distribution || {};
-  const recentRelatedCount = runs.reduce((sum, item) => sum + (Number(item.related_count) || 0), 0);
-  const graphConnected = graphHealthQuery.data?.data?.neo4j === 'connected';
-  const apiReady = Boolean(healthQuery.data) && !healthQuery.isError;
+  const runsQuery = useQuery({ queryKey: ['investigations'], queryFn: () => investigationApi.listInvestigations(10) });
+  const runs = runsQuery.data?.data?.investigations || [];
 
   return (
-    <div className="p-5 sm:p-8 lg:p-10">
-      <div className="mx-auto max-w-6xl space-y-7">
-        <header className="flex flex-col gap-5 border-b border-neutral-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary-700">CYRAXI · Investigation workspace</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-neutral-950">Threat investigations</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-600">Review archive-backed evidence, graph relationships, and observed pipeline performance.</p>
-          </div>
-          <Link to="/investigate" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-primary-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-primary-900">
-            <Play className="h-4 w-4" /> New investigation
-          </Link>
+    <div className="px-4 py-6 sm:px-7 sm:py-9 xl:px-10">
+      <div className="mx-auto max-w-5xl space-y-8">
+        <header className="max-w-3xl">
+          <p className="text-xs font-semibold uppercase tracking-[.14em] text-teal-700">CYRAXI · phishing investigations</p>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Find out what makes a site suspicious.</h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">Review clues from a web address, page content, and screenshot text. Then see whether the site may be connected to other suspicious pages.</p>
         </header>
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Current workspace metrics">
-          <Summary label="Saved investigations" value={metricsQuery.isLoading ? '…' : metrics?.total_investigations ?? '—'} note="Persisted reports in this workspace" icon={Database} />
-          <Summary label="Phishing verdicts" value={metricsQuery.isLoading ? '…' : verdicts.phishing ?? '—'} note={`${verdicts.suspicious ?? 0} suspicious · ${verdicts.benign ?? 0} benign`} icon={ShieldAlert} />
-          <Summary label="Related links" value={metricsQuery.isLoading ? '…' : metrics?.graph_metrics?.total_related_matches ?? recentRelatedCount} note="Matches across saved reports" icon={GitBranch} />
-          <Summary label="Mean run time" value={pipelineLatency?.count ? formatDuration(pipelineLatency.mean_ms) : '—'} note={pipelineLatency?.count ? `${pipelineLatency.count} measured runs · P95 ${Math.round(pipelineLatency.p95_ms)} ms` : 'No measured runs yet'} icon={Clock3} />
+        <section className="grid gap-4 md:grid-cols-2">
+          <Link to="/demo" className="group rounded-2xl bg-[#0b1220] p-6 text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-300/15 text-teal-200"><ShieldAlert className="h-5 w-5" /></span>
+            <h2 className="mt-5 text-lg font-semibold">See a sample investigation</h2>
+            <p className="mt-2 max-w-sm text-sm leading-5 text-slate-300">Walk through a saved phishing example and see the evidence behind its result.</p>
+            <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-teal-200">Open sample <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" /></span>
+          </Link>
+          <Link to="/investigate" className="group rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-700"><Search className="h-5 w-5" /></span>
+            <h2 className="mt-5 text-lg font-semibold text-slate-950">Check an archive record</h2>
+            <p className="mt-2 max-w-sm text-sm leading-5 text-slate-600">Choose saved records from the project archive and review the evidence found for each one.</p>
+            <span className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-teal-800">Start investigation <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" /></span>
+          </Link>
         </section>
 
-        <section className="grid gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(260px,0.8fr)]">
-          <div className="border-y border-neutral-200 bg-white">
-            <div className="flex items-center justify-between gap-3 border-b border-neutral-100 px-5 py-4">
-              <div><h2 className="text-sm font-semibold text-neutral-900">Recent investigations</h2><p className="mt-1 text-xs text-neutral-500">Latest reports saved from actual archive observations.</p></div>
-              <Link to="/history" className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-900">All reports <ArrowRight className="h-3.5 w-3.5" /></Link>
-            </div>
-            {investigationsQuery.isLoading ? (
-              <p className="p-5 text-sm text-neutral-500">Loading saved reports…</p>
-            ) : investigationsQuery.isError ? (
-              <p className="p-5 text-sm text-rose-700">Saved reports are unavailable: {investigationsQuery.error.message}</p>
-            ) : runs.length === 0 ? (
-              <div className="p-8 text-center"><p className="text-sm font-medium text-neutral-800">No saved investigations</p><p className="mt-1 text-xs text-neutral-500">Choose observations from the indexed archive to begin.</p><Link to="/investigate" className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-primary-700">Select observations <ArrowRight className="h-3.5 w-3.5" /></Link></div>
-            ) : (
-              <div className="divide-y divide-neutral-100">
-                {runs.slice(0, 8).map((run) => (
-                  <Link key={run.investigation_id} to={`/report/${run.investigation_id}`} className="grid gap-2 px-5 py-3.5 hover:bg-neutral-50 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
-                    <div className="min-w-0"><p className="truncate text-sm font-medium text-neutral-800">{run.input_type === 'url' ? defangUrl(run.input_value) : truncateId(run.observation_id, 36)}</p><p className="mt-0.5 text-[11px] text-neutral-500">{formatDate(run.created_at)} · {truncateId(run.observation_id, 24)}</p></div>
-                    <div className="flex items-center gap-3 text-xs text-neutral-600"><span className="inline-flex items-center gap-1"><GitBranch className="h-3.5 w-3.5" />{run.related_count ?? 0}</span><span>{formatDuration(run.runtime_ms)}</span></div>
-                    <Badge variant={run.status === 'success' ? 'success' : 'warning'}>{run.status}</Badge>
-                  </Link>
-                ))}
-              </div>
-            )}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+          <h2 className="text-base font-semibold text-slate-950">What happens during an investigation?</h2>
+          <div className="mt-5 grid gap-5 sm:grid-cols-3">
+            {[
+              ['1', 'Check the address', 'Look for unusual patterns in the web address.'],
+              ['2', 'Read the page clues', 'Check page forms, text, and available screenshots.'],
+              ['3', 'Find related pages', 'Group pages that share meaningful infrastructure or evidence.'],
+            ].map(([number, title, copy]) => <div key={number} className="flex gap-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-teal-50 text-sm font-semibold text-teal-800">{number}</span><div><h3 className="text-sm font-semibold text-slate-900">{title}</h3><p className="mt-1 text-sm leading-5 text-slate-500">{copy}</p></div></div>)}
           </div>
-
-          <aside className="border-y border-neutral-200 bg-white px-5 py-4">
-            <div className="mb-1 flex items-center gap-2"><Activity className="h-4 w-4 text-primary-700" /><h2 className="text-sm font-semibold text-neutral-900">Service status</h2></div>
-            <ServiceStatus label="Investigation API" loading={healthQuery.isLoading} error={healthQuery.isError} ready={apiReady} readyText="Responding" detail="Analysis and report endpoints" />
-            <ServiceStatus label="Neo4j graph" loading={graphHealthQuery.isLoading} error={graphHealthQuery.isError} ready={graphConnected} detail={graphHealthQuery.data?.data?.neo4j_uri || 'Graph database'} />
-            {metricsQuery.isError && <p className="mt-3 text-xs text-rose-700">Workspace metrics unavailable: {metricsQuery.error.message}</p>}
-            <Link to="/metrics" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:text-primary-900">Operational performance <ArrowRight className="h-3.5 w-3.5" /></Link>
-          </aside>
         </section>
+
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 className="text-base font-semibold text-slate-950">Recent investigations</h2><p className="mt-1 text-sm text-slate-500">Your saved analysis reports</p></div><Link to="/history" className="text-sm font-semibold text-teal-800">View all</Link></div>
+          {runsQuery.isLoading ? <p className="p-5 text-sm text-slate-500">Loading saved reports…</p> : runs.length === 0 ? <div className="p-6 text-center"><Clock3 className="mx-auto h-6 w-6 text-slate-400" /><p className="mt-3 text-sm font-semibold text-slate-800">No investigations yet</p><p className="mt-1 text-sm text-slate-500">Start with the sample case to see how the platform works.</p><Link to="/demo" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-teal-800">View sample <ArrowRight className="h-4 w-4" /></Link></div> : <div className="divide-y divide-slate-100">{runs.slice(0, 5).map((run) => <Link key={run.investigation_id} to={`/report/${run.investigation_id}`} className="flex items-center justify-between gap-4 px-5 py-4 transition hover:bg-slate-50"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-800">{run.input_type === 'url' ? defangUrl(run.input_value) : `Archive record ${truncateId(run.observation_id, 24)}`}</p><p className="mt-1 text-xs text-slate-500">{formatDate(run.created_at)}</p></div><span className="inline-flex shrink-0 items-center gap-1 text-xs text-slate-500"><CheckCircle2 className="h-3.5 w-3.5" />{run.status === 'success' ? 'Complete' : 'Needs attention'}</span></Link>)}</div>}
+        </section>
+
+        <p className="text-center text-xs text-slate-400">Research prototype · The sample case is a recorded archive result, not a live threat check.</p>
       </div>
     </div>
   );

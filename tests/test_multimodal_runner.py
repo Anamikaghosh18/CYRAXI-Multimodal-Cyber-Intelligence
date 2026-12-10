@@ -116,14 +116,14 @@ class TestMultimodalRunner(unittest.TestCase):
             summary, outputs = self._run(archive_path, output_dir, limit=1)
 
             self.assertEqual(summary["counts"]["observations"], 1)
-            self.assertEqual(len(outputs), 5)
+            self.assertEqual(len(outputs), 4)
             observation_id = outputs[0]["observation_id"]
             self.assertTrue(observation_id.startswith("obs_"))
             self.assertEqual({output["observation_id"] for output in outputs}, {observation_id})
             self.assertEqual({output["run_id"] for output in outputs}, {RUN_ID})
             self.assertEqual(
                 [output["model"]["modality"] for output in outputs],
-                ["url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion"],
+                ["url", "html_nlp", "ocr", "multimodal_fusion"],
             )
             fusion = outputs[-1]
             self.assertEqual(fusion["result"]["active_modalities"], ["url", "html_nlp"])
@@ -132,10 +132,6 @@ class TestMultimodalRunner(unittest.TestCase):
                 for item in fusion["result"]["evidence_summary"]
             }
             self.assertIsNone(summary_by_modality["ocr"]["score"])
-            self.assertIsNone(summary_by_modality["computer_vision"]["score"])
-            self.assertEqual(
-                outputs[3]["result"]["classification"]["num_candidates_found"], 1
-            )
             self.assertTrue(all(output["schema_version"] == "1.0.0" for output in outputs))
             for output in outputs:
                 assert_json_schema_or_required_shape(
@@ -173,7 +169,7 @@ class TestMultimodalRunner(unittest.TestCase):
                 grouped.setdefault(output["observation_id"], []).append(output)
             self.assertEqual(len(grouped), len(records))
             for observation_outputs in grouped.values():
-                self.assertEqual(len(observation_outputs), 5)
+                self.assertEqual(len(observation_outputs), 4)
                 self.assertEqual(
                     {item["run_id"] for item in observation_outputs}, {RUN_ID}
                 )
@@ -188,8 +184,6 @@ class TestMultimodalRunner(unittest.TestCase):
             }
             self.assertEqual(by_record["record_no_html"]["html_nlp"]["status"], "skipped")
             self.assertEqual(by_record["record_no_ocr"]["ocr"]["status"], "success")
-            self.assertEqual(by_record["record_no_screenshot"]["computer_vision"]["status"], "skipped")
-            self.assertEqual(by_record["record_no_coords"]["computer_vision"]["status"], "skipped")
             no_url = by_record["record_no_url"]["url"]
             self.assertEqual(no_url["status"], "skipped")
             self.assertIn("W_URL_EMPTY", [warning["code"] for warning in no_url["warnings"]])
@@ -211,7 +205,7 @@ class TestMultimodalRunner(unittest.TestCase):
                 archive_path, output_dir, limit=1, mutate=break_paths
             )
             self.assertEqual(summary["counts"]["observations"], 1)
-            self.assertEqual(len(outputs), 5)
+            self.assertEqual(len(outputs), 4)
             self.assertEqual(outputs[1]["status"], "skipped")
             self.assertEqual(outputs[2]["status"], "skipped")
             self.assertEqual(outputs[3]["status"], "skipped")

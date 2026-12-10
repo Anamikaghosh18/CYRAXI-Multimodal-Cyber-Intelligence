@@ -17,6 +17,9 @@ export const investigationApi = {
   getInvestigation: (id) => investigationClient.get(`/${encodeURIComponent(id)}`),
   listInvestigations: (limit = 50) => investigationClient.get('', { params: { limit } }),
   getMetrics: () => investigationClient.get('/metrics'),
+  getModelMetrics: () => investigationClient.get('/model-metrics'),
+  startEvaluationRun: (payload) => investigationClient.post('/evaluation-runs', payload, { timeout: 30000 }),
+  getEvaluationRun: (runId) => investigationClient.get(`/evaluation-runs/${encodeURIComponent(runId)}`, { timeout: 15000 }),
 };
 
 export const archiveApi = {

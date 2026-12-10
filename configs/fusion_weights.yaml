@@ -1,5 +1,4 @@
-# Only URL and HTML/NLP currently emit compatible baseline scores.
-# OCR and visual candidates are reported as evidence, not probabilities.
+# URL and HTML/NLP emit the current baseline scores; OCR is supporting evidence.
 weights:
   url: 0.30
   html_nlp: 0.25

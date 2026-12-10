@@ -1,6 +1,6 @@
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { format, formatDistanceToNow } from 'date-fns';
+import { format } from 'date-fns';
 
 export function cn(...values) {
   return twMerge(clsx(values));

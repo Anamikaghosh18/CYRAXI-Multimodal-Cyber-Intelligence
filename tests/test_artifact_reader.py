@@ -7,11 +7,35 @@ from unittest.mock import patch
 from modules.dataset_adapter.artifacts import read_artifact
 from modules.dataset_adapter.reader import (
     PhishpediaDatasetReader,
+    assign_dataset_split,
     generate_observation_id,
 )
 
 
 class TestArtifactReader(unittest.TestCase):
+
+    def test_assign_dataset_split_is_deterministic_and_grouped_by_domain(self):
+        first = assign_dataset_split(
+            "phishpedia_primary", "record_a",
+            {"url": "https://login.example.com/a"},
+        )
+        repeated = assign_dataset_split(
+            "phishpedia_primary", "record_b",
+            {"url": "https://login.example.com/b"},
+        )
+        self.assertIn(first, {"train", "validation", "test"})
+        self.assertEqual(first, repeated)
+
+    def test_stream_observations_include_dataset_split(self):
+        with tempfile.TemporaryDirectory() as temp:
+            archive_path = Path(temp) / "sample.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("record_a/info.txt", "{'url': 'https://example.com/a'}")
+
+            reader = PhishpediaDatasetReader(str(archive_path))
+            observation = next(reader.stream_observations(limit=1))
+
+            self.assertIn(observation["dataset"]["split"], {"train", "validation", "test"})
 
     def test_direct_observation_lookups_use_cached_indexes(self):
         with tempfile.TemporaryDirectory() as temp:

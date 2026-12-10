@@ -32,11 +32,6 @@
     "evidence_summary": {
       "supporting_evidence": [
         {
-          "modality": "computer_vision",
-          "description": "Visual logo matched '1&1 Ionos' with 94.2% similarity score.",
-          "weight_contribution": 0.40
-        },
-        {
           "modality": "url",
           "description": "Hostname 'serv-acamai.com' lacks authority for '1&1 Ionos'.",
           "weight_contribution": 0.35
@@ -48,7 +43,7 @@
         }
       ],
       "conflicting_evidence": [],
-      "active_modalities": ["url", "html_nlp", "ocr", "computer_vision"],
+      "active_modalities": ["url", "html_nlp", "ocr"],
       "omitted_modalities": []
     }
   },

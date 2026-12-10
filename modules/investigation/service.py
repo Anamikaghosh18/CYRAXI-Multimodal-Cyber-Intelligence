@@ -4,6 +4,7 @@ End-to-end cybercrime investigation workflow combining multimodal detection and 
 """
 
 import hashlib
+import logging
 import os
 import time
 import zipfile
@@ -12,10 +13,11 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 import uuid
 
-from modules.dataset_adapter.reader import PhishpediaDatasetReader, parse_url_components
+from modules.dataset_adapter.reader import PhishpediaDatasetReader, assign_dataset_split, parse_url_components
 from modules.graph_enrichment_mapper.infra.neo4j_driver import Neo4jDriver, GraphConnectionError
 from modules.graph_ai.candidate_generation import CandidateGenerator
 from modules.graph_ai.similarity import SimilarityScorer
+from modules.graph_ai.similarity.campaign_ranker import CampaignLinkRanker
 from modules.graph_ai.feature_extraction.pairwise_features import PairwiseFeatureExtractor
 from modules.graph_ai.graph_adapter.similarity_persistence import SimilarityPersistence
 from modules.graph_ai.communities import CommunityDetector
@@ -26,10 +28,11 @@ from modules.dataset_adapter.s3_artifacts import S3ArtifactStore, load_project_e
 from modules.url_analyzer.service import URLAnalysisService
 from modules.html_analyzer.analyzer import analyze_html
 from modules.ocr_extractor.extractor import extract_ocr
-from modules.cv_detector.detector import detect_logo_candidates
 from modules.fusion_engine.fusion import fuse_predictions
 from modules.graph_enrichment_mapper.mapper import GraphEnrichmentMapper
 from modules.graph_enrichment_mapper.domain.schemas import GraphIngestRequest
+
+logger = logging.getLogger(__name__)
 
 
 class InvestigationService:
@@ -54,11 +57,26 @@ class InvestigationService:
             if neo4j_driver is not None else None
         )
         self._artifact_archive = None
-        self._artifact_source = S3ArtifactStore() if self.artifact_storage == "s3" else archive_path
+        self._artifact_source = archive_path
+        if self.artifact_storage == "s3":
+            try:
+                self._artifact_source = S3ArtifactStore()
+            except RuntimeError as exc:
+                local_archive = Path(archive_path)
+                if "requires boto3" not in str(exc) or not local_archive.is_file():
+                    raise
+                # Keep local development and archive replay usable when the
+                # optional S3 client is absent but the configured ZIP exists.
+                logger.warning(
+                    "RustFS client unavailable; reading artifacts from local archive %s",
+                    local_archive,
+                )
+                self.artifact_storage = "zip"
 
         # Graph AI components
         self.candidate_generator = CandidateGenerator()
         self.similarity_scorer = SimilarityScorer()
+        self.campaign_link_ranker = CampaignLinkRanker()
 
     def _generate_investigation_id(self, observation_id: str) -> str:
         """Generate stable investigation ID."""
@@ -98,6 +116,7 @@ class InvestigationService:
             "source_record_id": observation.get("source_record_id"),
             "url": url.get("raw", ""),
             "domain": url.get("domain"),
+            "split": (observation.get("dataset") or {}).get("split"),
             "target_brand": label.get("target_brand"),
             "captured_at": (observation.get("timestamps") or {}).get("captured_at"),
             "availability": availability,
@@ -116,7 +135,15 @@ class InvestigationService:
         return {
             "schema_version": "1.0.0",
             "observation_id": record.get("observation_id"),
-            "dataset": {"dataset_id": record.get("dataset_id") or "phishpedia_primary", "version": "1.0.0", "split": None},
+            "dataset": {
+                "dataset_id": record.get("dataset_id") or "phishpedia_primary",
+                "version": "1.0.0",
+                "split": assign_dataset_split(
+                    record.get("dataset_id") or "phishpedia_primary",
+                    source_record_id,
+                    {"url": raw_url, "family_id": record.get("family_id")},
+                ),
+            },
             "source_record_id": source_record_id,
             "source": {"collector_type": "archive_index", "feed_name": "phishpedia_primary", "family_id": record.get("family_id"), "phishing_kit": None},
             "url": parsed_url,
@@ -278,7 +305,6 @@ class InvestigationService:
         html_text = read_artifact(self._artifact_source, observation, "html") or ""
         ocr_text = read_artifact(self._artifact_source, observation, "ocr") or ""
         screenshot = read_artifact_bytes(self._artifact_source, observation, "screenshot")
-        coordinates = read_artifact(self._artifact_source, observation, "yolo_coords") or ""
         # Reflect files actually found in the local archive rather than relying
         # on possibly stale availability metadata from the database index.
         availability = observation.setdefault("availability", {})
@@ -286,24 +312,21 @@ class InvestigationService:
             "has_html": bool(html_text),
             "has_ocr": bool(ocr_text),
             "has_screenshot": screenshot is not None,
-            "has_yolo_coords": bool(coordinates),
         })
 
         url_result = self._run_module(lambda: URLAnalysisService().analyze(url, obs_id, run_id), "url", obs_id, run_id)
         html_result = self._run_module(lambda: analyze_html(obs_id, run_id, html_text, url), "html_nlp", obs_id, run_id)
         ocr_result = self._run_module(lambda: extract_ocr(obs_id, run_id, ocr_text=ocr_text, screenshot_bytes=screenshot), "ocr", obs_id, run_id)
-        cv_result = self._run_module(lambda: detect_logo_candidates(obs_id, run_id, coordinates_text=coordinates, screenshot_bytes=screenshot), "computer_vision", obs_id, run_id)
-        fusion_result = self._run_module(lambda: fuse_predictions(obs_id, run_id, [url_result, html_result, ocr_result, cv_result]), "multimodal_fusion", obs_id, run_id)
+        fusion_result = self._run_module(lambda: fuse_predictions(obs_id, run_id, [url_result, html_result, ocr_result]), "multimodal_fusion", obs_id, run_id)
         results = {
             "url": url_result, "html_nlp": html_result, "ocr": ocr_result,
-            "computer_vision": cv_result, "multimodal_fusion": fusion_result,
+            "multimodal_fusion": fusion_result,
         }
 
         try:
             parsed_url = observation.get("url") or {}
             label = (observation.get("label") or {}).get("ground_truth") or {}
             network = observation.get("network") or {}
-            source = observation.get("source") or {}
             meta = {
                 "observation_id": obs_id,
                 "source_record_id": observation.get("source_record_id", ""),
@@ -312,7 +335,7 @@ class InvestigationService:
                 "brand": label.get("target_brand") or "", "sector": label.get("target_sector") or "",
                 "ip": network.get("ip") or "", "asn": network.get("asn") or "",
                 "asn_name": network.get("asn_name") or "", "country_code": network.get("country_code") or "",
-                "country_name": network.get("country_name") or "", "family_id": source.get("family_id") or "",
+                "country_name": network.get("country_name") or "",
                 "isotime": (observation.get("timestamps") or {}).get("captured_at") or "",
             }
             graph_result = GraphEnrichmentMapper(self.neo4j_driver).ingest(
@@ -336,8 +359,6 @@ class InvestigationService:
         observation_id = observation["observation_id"]
         url = observation.get("url") or {}
         network = observation.get("network") or {}
-        label = (observation.get("label") or {}).get("ground_truth") or {}
-        source = observation.get("source") or {}
         current = {
             "url": url.get("raw", ""),
             "host": url.get("host", ""),
@@ -345,10 +366,8 @@ class InvestigationService:
             "ip": network.get("ip", ""),
             "asn": network.get("asn", ""),
             "country_code": network.get("country_code", ""),
-            "brand": label.get("target_brand", ""),
-            "family_id": source.get("family_id", ""),
         }
-        if not any(current[key] for key in ("domain", "ip", "brand")):
+        if not any(current[key] for key in ("domain", "ip", "asn")):
             return 0
 
         candidate_rows = self.neo4j_driver.run_read(
@@ -359,21 +378,17 @@ class InvestigationService:
             OPTIONAL MATCH (candidate_url)-[:HOSTED_ON]->(candidate_domain:Domain)
             OPTIONAL MATCH (candidate_domain)-[:RESOLVED_TO]->(candidate_ip:IPAddress)
             OPTIONAL MATCH (candidate_ip)-[:ANNOUNCED_BY]->(candidate_asn:AutonomousSystem)
-            OPTIONAL MATCH (candidate)-[:TARGETS_BRAND]->(candidate_brand:Brand)
-            OPTIONAL MATCH (candidate)-[:SUSPECTED_CAMPAIGN_MEMBER]->(campaign:CampaignCandidate)
               WITH candidate, candidate_url, candidate_domain, candidate_ip,
-                  candidate_asn, candidate_brand, campaign
+                  candidate_asn
             WHERE ($domain <> '' AND candidate_domain.name = $domain)
                OR ($ip <> '' AND candidate_ip.ip = $ip)
-               OR ($brand <> '' AND candidate_brand.name = $brand)
+               OR ($asn <> '' AND candidate_asn.asn = $asn)
             RETURN DISTINCT candidate.observation_id AS observation_id,
                 coalesce(candidate_url.raw_url, properties(candidate_url).url, '') AS url,
                 candidate_domain.name AS domain,
                 candidate_ip.ip AS ip,
                 candidate_ip.country_code AS country_code,
-                candidate_asn.asn AS asn,
-                candidate_brand.name AS brand,
-                campaign.family_id AS family_id
+                candidate_asn.asn AS asn
             ORDER BY observation_id
             LIMIT $limit
             """,
@@ -381,7 +396,7 @@ class InvestigationService:
                 "observation_id": observation_id,
                 "domain": current["domain"],
                 "ip": current["ip"],
-                "brand": current["brand"],
+                "asn": current["asn"],
                 "limit": 100,
             },
         )
@@ -412,6 +427,16 @@ class InvestigationService:
                 feature_extractor.observation_cache.get(pair_left_id),
                 feature_extractor.observation_cache.get(pair_right_id),
             )
+            if self.campaign_link_ranker.available:
+                learned_score = self.campaign_link_ranker.score(
+                    feature_extractor.observation_cache.get(pair_left_id, {}),
+                    feature_extractor.observation_cache.get(pair_right_id, {}),
+                )
+                result["baseline_similarity_score"] = result["similarity_score"]
+                result["similarity_score"] = round(learned_score, 6)
+                result["algorithm_version"] = "campaign_link_ranker_1.0"
+                result["explanation"] = "Learned campaign-link score from label-blind URL/network features"
+                min_score = float(self.campaign_link_ranker.payload.get("threshold", min_score))
             if result["similarity_score"] >= min_score:
                 similarities.append(result)
 
@@ -553,6 +578,28 @@ class InvestigationService:
             if item.get("observation_id")
         ]
         graph = detector.build_similarity_graph(similarities, min_weight=0.3)
+        neighbor_ids = sorted({obs_id, *(item["observation_id"] for item in related if item.get("observation_id"))})
+        graph.add_nodes_from(neighbor_ids)
+        # Build the induced neighbor graph from persisted pair links. An ego-only
+        # star would force every neighbor into one community and has no discovery value.
+        try:
+            pair_edges = self.neo4j_driver.run_read(
+                """
+                MATCH (left:Observation)-[r:CANDIDATE_SIMILAR_TO]-(right:Observation)
+                WHERE left.observation_id IN $ids AND right.observation_id IN $ids
+                RETURN left.observation_id AS observation_id_1,
+                       right.observation_id AS observation_id_2,
+                       r.similarity_score AS similarity_score
+                LIMIT 2000
+                """,
+                {"ids": neighbor_ids},
+            )
+            if pair_edges:
+                detector.build_similarity_graph(pair_edges, min_weight=0.3)
+                graph = detector.graph
+                graph.add_nodes_from(neighbor_ids)
+        except Exception:
+            pass
         partition = detector.detect_communities()
         community_id = partition.get(obs_id)
         if community_id is None:
@@ -571,7 +618,9 @@ class InvestigationService:
             "cluster_size": len(members),
             "member_observation_ids": members,
             "edge_count": graph.subgraph(members).number_of_edges(),
-            "algorithm": "louvain" if detector.use_louvain else "connected_components",
+            "algorithm": detector.algorithm,
+            "modularity": round(detector.modularity, 6),
+            "density": round((2 * graph.subgraph(members).number_of_edges()) / (len(members) * (len(members) - 1)), 6),
             "explanation": (
                 f"Similarity community with {len(members)} observations and "
                 f"{graph.subgraph(members).number_of_edges()} scored links"
@@ -717,7 +766,7 @@ class InvestigationService:
             "warnings": warnings,
             "algorithm_versions": {
                 "similarity": "1.0.0",
-                "community_detection": "louvain_1.0",
+                "community_detection": "networkx_louvain_seeded",
                 "entity_ranking": "pagerank_1.0",
                 "temporal_analysis": "time_window_1.0",
             },
@@ -822,7 +871,7 @@ class InvestigationService:
         stage_times["run_analysis_and_persist_graph"] = (time.time() - stage_start) * 1000
 
         warning_keys = set()
-        for name in ("url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion"):
+        for name in ("url", "html_nlp", "ocr", "multimodal_fusion"):
             output = module_results.get(name) or {}
             if output.get("status") in ("skipped", "error"):
                 warnings.append({"code": f"{name.upper()}_UNAVAILABLE",

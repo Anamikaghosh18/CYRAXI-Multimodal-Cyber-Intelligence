@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "configs" / "fusion_weights.yaml"
-ALL_MODALITIES = ("url", "html_nlp", "ocr", "computer_vision")
+ALL_MODALITIES = ("url", "html_nlp", "ocr")
 PROBABILITY_MODALITIES = ("url", "html_nlp")
 FUSION_THRESHOLDS = ("phishing_verdict_threshold", "suspicious_verdict_threshold")
 
@@ -192,21 +192,6 @@ def _evidence_for(modality, output):
         limitations.append(
             "Text and keyword indicators are not calibrated phishing probabilities"
         )
-    else:
-        elements = result.get("detected_elements") or []
-        if not isinstance(elements, list):
-            elements = []
-        brand_performed = result.get("brand_match_performed") is True
-        observed = (
-            f"{len(elements)} logo candidate crop(s); "
-            f"brand matching {'performed' if brand_performed else 'not performed'}"
-        )
-        limitations.append(
-            "Candidate counts and visual similarity are not phishing probabilities"
-        )
-        if not brand_performed:
-            limitations.append("No brand identity was established")
-
     return {
         "modality": modality,
         "observed_signal": observed,
@@ -362,7 +347,7 @@ def fuse_predictions(observation_id, run_id, outputs):
     active_weight = sum(weight for _, _, weight in probability_scores)
     active_modalities = [modality for modality, _, _ in probability_scores]
     limitations = [
-        "Only URL and HTML/NLP contribute numeric scores; OCR and CV remain supporting evidence",
+        "Only URL and HTML/NLP contribute numeric scores; OCR remains supporting evidence",
         "URL and HTML baseline scores are heuristic and uncalibrated",
         "No domain authorization or brand ownership is inferred",
         "Each modality contributes at most one score; duplicate modality outputs are ignored",

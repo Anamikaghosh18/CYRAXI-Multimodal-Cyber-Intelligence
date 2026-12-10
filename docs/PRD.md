@@ -43,7 +43,7 @@ The project will report results only for tasks supported by the data and evaluat
 - Treating every connected graph component as a confirmed campaign.
 - Building a production-scale live crawler or blocklist service for the capstone.
 - Training a large vision-language model or graph neural network before simple baselines are measured.
-- Claiming that OCR or visual similarity is a phishing probability without calibration and validation.
+- Claiming that OCR evidence is a phishing probability without calibration and validation.
 
 ## 5. Users and primary workflows
 
@@ -77,7 +77,7 @@ The project will report results only for tasks supported by the data and evaluat
 - Each modality MUST emit the common model-output envelope in `schemas/model-output.schema.json`.
 - Every output MUST include observation ID, run ID, model name/version, modality, status, timestamp, result, warnings, and latency when available.
 - Probability outputs MUST be finite values in `[0,1]`, with a documented positive class and calibration method.
-- OCR text, logo matches, perceptual similarity, and extracted indicators MUST remain evidence fields unless independently calibrated as probabilities.
+- OCR text, perceptual similarity, and extracted indicators MUST remain evidence fields unless independently calibrated as probabilities.
 - Analyzer failures MUST be isolated so other modalities can complete.
 
 ### 6.3 Phishing assessment and fusion
@@ -199,6 +199,10 @@ A graph neural network is outside the initial scope. Reconsider only after pair 
 
 Metrics MUST be reported with sample counts and confidence intervals where feasible. Accuracy alone is insufficient. Report at realistic prevalence if known; if using a balanced benchmark, label it as such and do not interpret its precision as production precision.
 
+The graph similarity runner writes retrieval, pair-ranking, and clustering metrics into `outputs/<run_id>_similarity_summary.json`. Campaign metrics are marked unavailable when no source family labels exist; unlabeled observations are excluded rather than treated as negative examples. The evaluation threshold is fixed by `--evaluation-threshold` and must be selected on validation data before final test evaluation.
+
+Saved multimodal inference runs can be evaluated against archive labels with `scripts/evaluate_multimodal_run.py`. The evaluator reports modality coverage and decision metrics; it marks ROC-AUC, PR-AUC, and overall calibration unavailable for a single-class slice.
+
 ### Baselines and ablations
 
 Every main result MUST compare to relevant baselines:
@@ -279,7 +283,7 @@ The capstone is ready for review when:
 | Concern | Current location | PRD direction |
 |---|---|---|
 | Observation/model contracts | `schemas/` | Extend with versions and explicit provenance/status where needed |
-| URL/HTML/OCR/CV modules | `modules/url_analyzer/`, `modules/html_analyzer/`, `modules/ocr_extractor/`, `modules/cv_detector/` | Preserve modality boundaries; measure outputs independently |
+| URL/HTML/OCR modules | `modules/url_analyzer/`, `modules/html_analyzer/`, `modules/ocr_extractor/` | Preserve evidence boundaries; OCR is supporting text evidence, not a calibrated classifier |
 | Fusion | `modules/fusion_engine/fusion.py`, `configs/fusion_weights.yaml` | Calibrate eligible probability inputs; expose evidence and missingness |
 | Candidate generation | `modules/graph_ai/candidate_generation/` | Enforce label-blind retrieval; evaluate recall |
 | Pair features/scoring | `modules/graph_ai/feature_extraction/`, `modules/graph_ai/similarity/` | Baseline first; remove labels from feature path |

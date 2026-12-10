@@ -1,0 +1,59 @@
+{
+  "task": "campaign_pair_link_prediction",
+  "created_at": "2026-12-10T07:38:00.732591+00:00",
+  "source_manifest": "/home/anamika/Desktop/CYRAXI-Multimodal-Cyber-Intelligence/outputs/cleaned_dataset/cleaned_observations.jsonl",
+  "split": "campaign-family group holdout 70/15/15; no campaign family crosses splits",
+  "threshold_selected_on": "validation F1",
+  "threshold": 0.33905227857412806,
+  "feature_names": [
+    "same_host",
+    "same_registered_domain",
+    "same_ip",
+    "same_asn",
+    "path_token_jaccard",
+    "same_scheme",
+    "same_country",
+    "both_have_html",
+    "both_have_screenshot"
+  ],
+  "campaign_families": {
+    "train": 2175,
+    "validation": 466,
+    "test": 467
+  },
+  "pair_counts": {
+    "train": {
+      "total": 8864,
+      "positive": 4432,
+      "negative": 4432
+    },
+    "validation": {
+      "total": 1602,
+      "positive": 801,
+      "negative": 801
+    },
+    "test": {
+      "total": 1976,
+      "positive": 988,
+      "negative": 988
+    }
+  },
+  "test_metrics": {
+    "average_precision": 0.8942671810137524,
+    "roc_auc": 0.9020037002737301,
+    "precision": 0.7618243243243243,
+    "recall": 0.9129554655870445,
+    "f1": 0.8305709023941068,
+    "precision_at_10": 1.0,
+    "recall_at_10": 0.010121457489878543,
+    "candidate_recall": 0.9969635627530364
+  },
+  "pair_sampling": "balanced positive pairs and hard negatives sharing domain/IP/ASN, with random negatives as needed",
+  "limitations": [
+    "Pair metrics and global P@10/R@10 are computed on a balanced sampled pair pool; deployed query-level ranking may differ.",
+    "candidate_recall is an unbounded feature-overlap proxy; evaluate the deployed top-100 candidate generator separately.",
+    "Features use URL/network metadata and HTML/screenshot availability only, not HTML/OCR/image content embeddings.",
+    "Family labels may be noisy or represent brand groups rather than operational campaigns.",
+    "This is not binary phishing classification."
+  ]
+}

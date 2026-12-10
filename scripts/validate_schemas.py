@@ -53,7 +53,7 @@ def validate_model_output(sample: dict, schema: dict):
     
     # Check model
     model = sample["model"]
-    assert model["modality"] in ["url", "html_nlp", "ocr", "computer_vision", "multimodal_fusion", "graph_enrichment"]
+    assert model["modality"] in ["url", "html_nlp", "ocr", "multimodal_fusion", "graph_enrichment"]
     
     # Check observation_id pattern
     id_pattern = schema["properties"]["observation_id"]["pattern"]
